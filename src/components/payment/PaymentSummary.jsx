@@ -82,7 +82,7 @@ export default function PaymentSummary({ booking }) {
       {/* Security badge */}
       <div className="flex items-center gap-2 p-3 bg-emerald-50/80 rounded-2xl border border-emerald-100 text-emerald-800 text-xs">
         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-        <span>Payments are 256-bit encrypted & verified server-side with Razorpay.</span>
+        <span>Pay your provider directly. Quick-Fix does not collect or verify this payment.</span>
       </div>
     </div>
   );

@@ -29,7 +29,7 @@ export default function LoginPage() {
         navigate('/customer/dashboard');
       }
     } catch (err) {
-      showToast('Login failed. Please check your credentials.', 'error');
+      showToast(err.message || 'Login failed. Please try again.', 'error');
     } finally {
       setLoading(false);
     }

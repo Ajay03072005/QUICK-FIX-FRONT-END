@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, ShieldCheck, CheckCircle2, AlertTriangle, FileText, Banknote } from 'lucide-react';
+import { useParams, Link } from 'react-router-dom';
+import { ArrowLeft, ShieldCheck, CheckCircle2, AlertTriangle, FileText } from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import PaymentSummary from '../../components/payment/PaymentSummary';
 import PaymentStatusBadge from '../../components/payment/PaymentStatusBadge';
-import RazorpayCheckoutButton from '../../components/payment/RazorpayCheckoutButton';
 import ReceiptModal from '../../components/payment/ReceiptModal';
 import { bookingApi } from '../../api/bookingApi';
 import { paymentApi } from '../../api/paymentApi';
@@ -13,7 +12,6 @@ import { useNotification } from '../../context/NotificationContext';
 
 export default function BookingPaymentPage() {
   const { uniqueId } = useParams();
-  const navigate = useNavigate();
   const [booking, setBooking] = useState(null);
   const [payment, setPayment] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -39,28 +37,6 @@ export default function BookingPaymentPage() {
       showToast('Unable to fetch booking payment details.', 'error');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handlePaymentSuccess = (verificationData) => {
-    navigate(`/customer/payment/result/${verificationData.paymentUniqueId || uniqueId}?status=SUCCESS`);
-  };
-
-  const [cashLoading, setCashLoading] = useState(false);
-
-  const handleCashPayment = async () => {
-    if (!window.confirm(`Confirm paying ₹${(booking.totalAmount || booking.totalPrice || 0).toFixed(2)} in cash directly to the technician?`)) {
-      return;
-    }
-    setCashLoading(true);
-    try {
-      const cashRes = await paymentApi.recordCashPayment(booking.bookingUniqueId || uniqueId, booking.customerUniqueId);
-      showToast('Cash payment recorded successfully!', 'success');
-      navigate(`/customer/payment/result/${cashRes.uniqueId || uniqueId}?status=SUCCESS`);
-    } catch (err) {
-      showToast(err.response?.data?.message || 'Could not record cash payment', 'error');
-    } finally {
-      setCashLoading(false);
     }
   };
 
@@ -102,14 +78,14 @@ export default function BookingPaymentPage() {
           <Link to={`/customer/bookings/${uniqueId}/track`} className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 transition">
             <ArrowLeft className="w-4 h-4" /> Back to Booking Tracking
           </Link>
-          <PaymentStatusBadge status={isAlreadyPaid ? 'SUCCESS' : (payment?.status || booking.paymentStatus)} />
+          <PaymentStatusBadge status={isAlreadyPaid ? 'SUCCESS' : 'DIRECT'} />
         </div>
 
         {/* Page Banner */}
         <div className="bg-gradient-to-r from-[#14213d] via-[#1a2d54] to-[#0f172a] text-white p-6 sm:p-8 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div>
-            <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">Secure Payment Gateway</span>
-            <h1 className="text-2xl font-extrabold text-white mt-1">Complete Service Payment</h1>
+            <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">Payment handled directly</span>
+            <h1 className="text-2xl font-extrabold text-white mt-1">Service payment details</h1>
             <p className="text-xs text-slate-400 mt-1">Booking ID: {booking.bookingUniqueId || uniqueId}</p>
           </div>
           <div className="text-right bg-white/10 p-4 rounded-2xl border border-white/15 backdrop-blur-sm">
@@ -150,37 +126,7 @@ export default function BookingPaymentPage() {
               <PaymentSummary booking={booking} />
             </div>
 
-            <div className="md:col-span-5 space-y-4">
-              <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-4">
-                <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-blue-600" /> Checkout Options
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Pay instantly via Razorpay Checkout using UPI, Credit/Debit cards, NetBanking, or Wallet.
-                </p>
-
-                <RazorpayCheckoutButton
-                  booking={booking}
-                  onPaymentSuccess={handlePaymentSuccess}
-                />
-
-                <div className="relative flex py-2 items-center">
-                  <div className="flex-grow border-t border-slate-200"></div>
-                  <span className="flex-shrink mx-3 text-slate-400 text-[10px] uppercase font-bold tracking-wider">Or Pay Cash</span>
-                  <div className="flex-grow border-t border-slate-200"></div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleCashPayment}
-                  disabled={cashLoading}
-                  className="w-full py-3.5 px-4 bg-slate-50 hover:bg-slate-100 text-slate-800 font-extrabold text-xs rounded-2xl transition flex items-center justify-center gap-2 border border-slate-200/90 shadow-2xs hover:border-slate-300"
-                >
-                  <Banknote className="w-4 h-4 text-emerald-600" />
-                  {cashLoading ? 'Recording Cash Payment...' : 'Pay Cash Directly to Technician'}
-                </button>
-              </div>
-            </div>
+            <div className="md:col-span-5 space-y-4"><div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-4"><h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-blue-600" /> Pay your service provider</h3><p className="text-xs text-slate-500">Pay the provider directly after the service. Quick-Fix does not collect or hold this payment.</p><div className="rounded-2xl bg-blue-50 border border-blue-100 p-4 text-xs text-blue-950">Confirm the final amount with your provider and choose a payment method together. This page does not record payment confirmation.</div></div></div>
           </div>
         )}
       </main>

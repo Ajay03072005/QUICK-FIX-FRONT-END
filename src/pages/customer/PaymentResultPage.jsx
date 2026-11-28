@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useSearchParams, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { CheckCircle2, XCircle, FileText, ArrowRight, Home, RefreshCw } from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
@@ -8,8 +8,6 @@ import { paymentApi } from '../../api/paymentApi';
 
 export default function PaymentResultPage() {
   const { paymentRef } = useParams();
-  const [searchParams] = useSearchParams();
-  const statusParam = searchParams.get('status') || 'SUCCESS';
   const [paymentDetails, setPaymentDetails] = useState(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -23,13 +21,13 @@ export default function PaymentResultPage() {
       const data = await paymentApi.getPaymentDetails(paymentRef);
       setPaymentDetails(data);
     } catch {
-      // Use fallback metadata
+      setPaymentDetails(null);
     } finally {
       setLoading(false);
     }
   };
 
-  const isSuccess = statusParam === 'SUCCESS' || (paymentDetails && (paymentDetails.status === 'SUCCESS' || paymentDetails.status === 'PAID'));
+  const isSuccess = Boolean(paymentDetails && (paymentDetails.status === 'SUCCESS' || paymentDetails.status === 'PAID'));
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
@@ -49,7 +47,7 @@ export default function PaymentResultPage() {
                 </span>
                 <h1 className="text-2xl font-black text-slate-900 mt-2">Payment Successful!</h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Your payment has been received and verified by Quick-Fix backend.
+                  The backend has a verified payment status record for this transaction.
                 </p>
               </div>
 
@@ -66,7 +64,7 @@ export default function PaymentResultPage() {
                 )}
                 <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-sm">
                   <span className="text-slate-800">Amount Paid:</span>
-                  <span className="text-indigo-600">₹{(paymentDetails?.amount || paymentDetails?.totalAmount || 499).toFixed(2)}</span>
+                  <span className="text-indigo-600">₹{(paymentDetails?.amount || paymentDetails?.totalAmount || 0).toFixed(2)}</span>
                 </div>
               </div>
 

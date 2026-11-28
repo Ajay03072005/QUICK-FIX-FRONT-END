@@ -8,13 +8,15 @@ export const authApi = {
         email: credentials.email,
         password: credentials.password
       });
+      if (!res.data.token) throw new Error('Customer login response did not include a token.');
+      localStorage.setItem('quickfix_token', res.data.token);
 
       // Fetch customer profile from DB
       const customerProfile = await axiosInstance.get(`/customers/${res.data.customerUniqueId}`);
       const profile = customerProfile.data;
 
       return {
-        token: res.data.token || 'customer-session-token',
+        token: res.data.token,
         role: 'CUSTOMER',
         user: {
           id: res.data.id,
@@ -31,12 +33,14 @@ export const authApi = {
         email: credentials.email,
         password: credentials.password
       });
+      if (!res.data.token) throw new Error('Provider login response did not include a token.');
+      localStorage.setItem('quickfix_token', res.data.token);
 
       const provider = await axiosInstance.get(`/providers/unique/${res.data.providerUniqueId}`);
       const providerData = provider.data;
 
       return {
-        token: res.data.token || 'provider-session-token',
+        token: res.data.token,
         role: 'PROVIDER',
         user: {
           providerUniqueId: res.data.providerUniqueId,

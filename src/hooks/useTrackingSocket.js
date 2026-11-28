@@ -1,16 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-const buildSocketUrl = () => {
-  if (import.meta.env.VITE_TRACKING_WS_URL) return import.meta.env.VITE_TRACKING_WS_URL;
-
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
-  const apiUrl = new URL(apiBaseUrl, window.location.origin);
-  const socketProtocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-  const apiRoot = apiUrl.pathname.replace(/\/api\/?$/, '').replace(/\/$/, '');
-  return `${socketProtocol}//${apiUrl.host}${apiRoot}/ws`;
-};
-
-const socketUrl = buildSocketUrl();
+import { getTrackingWebSocketUrl } from '../api/apiConfig';
 
 const encodeFrame = (command, headers, body = '') => {
   const headerText = Object.entries(headers)
@@ -45,10 +34,11 @@ export function useTrackingSocket({ bookingUniqueId, token, onLocation, enabled 
     }
 
     let disposed = false;
+    let authenticationRejected = false;
     const connect = () => {
       if (disposed) return;
       setConnectionState(attemptsRef.current ? 'reconnecting' : 'connecting');
-      const socket = new WebSocket(socketUrl);
+      const socket = new WebSocket(getTrackingWebSocketUrl());
       socketRef.current = socket;
 
       socket.onopen = () => {
@@ -78,12 +68,17 @@ export function useTrackingSocket({ bookingUniqueId, token, onLocation, enabled 
           }
         } else if (frame.command === 'ERROR') {
           setConnectionState('error');
+          if (/401|403|unauthori[sz]ed|forbidden|token.*(expired|invalid)/i.test(frame.body)) {
+            authenticationRejected = true;
+            window.dispatchEvent(new Event('quickfix:session-expired'));
+            socket.close();
+          }
         }
       };
 
       socket.onerror = () => setConnectionState('error');
       socket.onclose = () => {
-        if (disposed) return;
+        if (disposed || authenticationRejected) return;
         attemptsRef.current += 1;
         const delay = Math.min(30000, 1000 * (2 ** Math.min(attemptsRef.current - 1, 5)));
         reconnectRef.current = window.setTimeout(connect, delay);

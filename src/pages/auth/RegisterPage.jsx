@@ -40,7 +40,7 @@ export default function RegisterPage() {
         navigate('/provider/dashboard');
       }
     } catch (err) {
-      showToast('Registration failed. Please try again.', 'error');
+      showToast(err.message || 'Registration failed. Please try again.', 'error');
     } finally {
       setLoading(false);
     }

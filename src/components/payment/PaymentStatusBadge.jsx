@@ -17,6 +17,12 @@ export default function PaymentStatusBadge({ status }) {
       icon: CheckCircle2,
       dot: 'bg-emerald-500'
     },
+    DIRECT: {
+      label: 'Pay provider directly',
+      bg: 'bg-blue-50 text-blue-700 border-blue-200',
+      icon: AlertCircle,
+      dot: 'bg-blue-500'
+    },
     PENDING: {
       label: 'Payment Pending',
       bg: 'bg-amber-50 text-amber-700 border-amber-200',

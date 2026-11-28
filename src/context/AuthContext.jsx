@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 const AuthContext = createContext();
 
@@ -15,7 +15,10 @@ export const AuthProvider = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(localStorage.getItem('quickfix_user') && localStorage.getItem('quickfix_token')));
 
   const login = (role, userData, authToken) => {
-    const nextToken = authToken || token || 'session-token';
+    if (!authToken) {
+      throw new Error('Login response did not include an authentication token.');
+    }
+    const nextToken = authToken;
     setUserRole(role);
     setUser(userData);
     setToken(nextToken);
@@ -25,14 +28,19 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('quickfix_token', nextToken);
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setIsAuthenticated(false);
     setUser(null);
     setToken('');
     localStorage.removeItem('quickfix_role');
     localStorage.removeItem('quickfix_user');
     localStorage.removeItem('quickfix_token');
-  };
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('quickfix:session-expired', logout);
+    return () => window.removeEventListener('quickfix:session-expired', logout);
+  }, [logout]);
 
   const updateUser = (updates) => {
     setUser((currentUser) => {
