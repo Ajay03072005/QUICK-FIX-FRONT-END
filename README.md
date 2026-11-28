@@ -2,7 +2,7 @@
 
 ## Production environment
 
-Set `VITE_API_BASE_URL` in the Vercel project to the deployed backend origin (for example, `https://quickfix-backend-10140168701.development.catalystappsail.com`). The frontend adds `/api` centrally, so the value should not include the `/api` suffix. The production build also reads this value from `.env.production`. Without it, local development uses the Vite `/api` proxy to `http://localhost:8082`. Set `VITE_TRACKING_WS_URL` only when the WebSocket URL cannot be derived; it should point to the backend `/ws` endpoint, using `wss://` in production.
+Set `VITE_API_BASE_URL` in the Vercel project to the deployed backend origin (for example, `https://quickfix-backend-10140168701.development.catalystappsail.com`). The frontend adds `/api` centrally, so the value should not include the `/api` suffix. The production build also reads this value from `.env.production` and has the same centralized production fallback. Without it in local development, Vite proxies `/api` to `http://localhost:8082`. Set `VITE_TRACKING_WS_URL` only when the WebSocket URL cannot be derived; it should point to the backend `/ws` endpoint, using `wss://` in production.
 
 The backend must be configured separately with `TIDB_URL`, `TIDB_USERNAME`, `TIDB_PASSWORD`, `APP_JWT_SECRET` (at least 32 characters), `APP_SEED_ENABLED=false`, and `WEBSOCKET_ALLOWED_ORIGINS` (comma-separated exact origins). The application follows a direct-to-provider payment model; its API order creation and checkout verification routes are disabled.
 

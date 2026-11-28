@@ -1,4 +1,6 @@
-const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() || '/api';
+const productionApiOrigin = 'https://quickfix-backend-10140168701.development.catalystappsail.com';
+const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim()
+  || (import.meta.env.PROD ? productionApiOrigin : '/api');
 const withoutTrailingSlash = (value) => value.replace(/\/+$/, '');
 
 export const API_BASE_URL = (() => {
