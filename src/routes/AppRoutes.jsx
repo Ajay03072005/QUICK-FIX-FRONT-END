@@ -67,9 +67,19 @@ function ProtectedRoute({ children, role }) {
 
 function AdminRoute({ children }) {
   const { userRole, isAuthenticated } = useAuth();
-  if (isAuthenticated && userRole === 'CUSTOMER') {
-    return <Navigate to="/customer/dashboard" replace />;
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
   }
+
+  if (userRole !== 'ADMIN') {
+    const destinationByRole = {
+      CUSTOMER: '/customer/dashboard',
+      PROVIDER: '/provider/dashboard',
+      SUPPORT: '/support'
+    };
+    return <Navigate to={destinationByRole[userRole] || '/login'} replace />;
+  }
+
   return children;
 }
 
