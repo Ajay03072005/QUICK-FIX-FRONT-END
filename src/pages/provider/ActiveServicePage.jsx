@@ -86,6 +86,17 @@ export default function ActiveServicePage() {
       const movedMeters =
         prev.lat != null && prev.lng != null ? haversineMeters(prev.lat, prev.lng, lat, lng) : Infinity;
 
+      // Filter noisy coarse cell/IP GPS jumps if we already sent a sharp fix recently
+      const acc = Number.isFinite(coords.accuracy) ? Number(coords.accuracy) : null;
+      if (!forceSend && acc != null) {
+        if (acc > 250 && prev.accuracy != null && prev.accuracy <= 85 && elapsedMs < 25000) {
+          return;
+        }
+        if (acc > 100 && movedMeters > 500 && elapsedMs < 6000) {
+          return;
+        }
+      }
+
       if (!forceSend && movedMeters < MIN_MOVEMENT_METERS && elapsedMs < HEARTBEAT_RESEND_MS) {
         return;
       }
@@ -115,7 +126,7 @@ export default function ActiveServicePage() {
 
       const sentOverWs = sendLocation(payload);
       if (sentOverWs) {
-        lastDispatchedRef.current = { timeMs: nowMs, lat, lng, recordedAtIso };
+        lastDispatchedRef.current = { timeMs: nowMs, lat, lng, accuracy: acc, recordedAtIso };
         setTransportMode('ws');
         setLastSentAtMs(nowMs);
         setTrackingError('');
@@ -127,7 +138,7 @@ export default function ActiveServicePage() {
       isSendingHttpRef.current = true;
       try {
         await trackingApi.sendLocation(resolvedBookingId, payload);
-        lastDispatchedRef.current = { timeMs: nowMs, lat, lng, recordedAtIso };
+        lastDispatchedRef.current = { timeMs: nowMs, lat, lng, accuracy: acc, recordedAtIso };
         setTransportMode('http');
         setLastSentAtMs(nowMs);
         setTrackingError('');
@@ -159,14 +170,14 @@ export default function ActiveServicePage() {
 
     setTrackingError('');
 
-    // Trigger immediate high-accuracy reading + continuous watch
+    // Trigger immediate fresh high-accuracy reading + continuous uncached watch
     navigator.geolocation.getCurrentPosition(
       ({ coords, timestamp }) => {
         latestCoordsRef.current = { coords, timestamp };
         dispatchGpsUpdate(coords, timestamp, true);
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
 
     watchIdRef.current = navigator.geolocation.watchPosition(
@@ -181,7 +192,7 @@ export default function ActiveServicePage() {
             : 'Searching for stable GPS signal...'
         );
       },
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
 
     // Periodic 4.5s keepalive heartbeat when stationary or moving smoothly

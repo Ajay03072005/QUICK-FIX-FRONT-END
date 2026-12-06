@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -15,18 +15,18 @@ import {
   Star,
   Pencil,
   Save,
-  LocateFixed,
 } from 'lucide-react';
 import ProviderPortalNav from '../../components/provider/ProviderPortalNav';
 import Footer from '../../components/common/Footer';
 import StarRating from '../../components/common/StarRating';
 import { Modal, StatCard } from '../../components/ui/UiPrimitives';
+import LocationPickerMap from '../../components/map/LocationPickerMap';
 import { useAuth } from '../../context/AuthContext';
 import { providerApi } from '../../api/providerApi';
 import { bookingApi } from '../../api/bookingApi';
 import { reviewApi } from '../../api/reviewApi';
 import { useNotification } from '../../context/NotificationContext';
-import { geocodeAddress, getCurrentCoordinates, reverseGeocodeCoordinates } from '../../utils/addressGeocoding';
+import { geocodeAddress } from '../../utils/addressGeocoding';
 
 const formatServiceName = (name) => {
   if (!name) return '';
@@ -59,7 +59,6 @@ export default function ProviderProfilePage() {
   const [reviews, setReviews] = useState([]);
   const [addressEditorOpen, setAddressEditorOpen] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
-  const [locatingAddress, setLocatingAddress] = useState(false);
   const [addressForm, setAddressForm] = useState({
     addressType: 'SERVICE',
     addressLine1: '',
@@ -90,29 +89,19 @@ export default function ProviderProfilePage() {
       .catch(() => setReviews([]));
   }, [user]);
 
-  const loadCurrentLocation = async () => {
-    setLocatingAddress(true);
-    try {
-      const coords = await getCurrentCoordinates();
-      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
-      setAddressForm((current) => ({
-        ...current,
-        ...detectedAddress,
-        latitude: coords.latitude.toFixed(6),
-        longitude: coords.longitude.toFixed(6),
-      }));
-      showToast('Current GPS location detected.', 'success');
-    } catch {
-      showToast('Could not detect GPS location. Enter address manually.', 'error');
-    } finally {
-      setLocatingAddress(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!addressEditorOpen || addressForm.addressLine1 || locatingAddress) return;
-    loadCurrentLocation();
-  }, [addressEditorOpen]);
+  const handleMapLocationPicked = useCallback((picked) => {
+    setAddressForm((current) => ({
+      ...current,
+      addressLine1: picked.addressLine1 || current.addressLine1,
+      addressLine2: picked.addressLine2 ?? current.addressLine2,
+      city: picked.city || current.city,
+      state: picked.state || current.state,
+      postalCode: picked.postalCode || current.postalCode,
+      country: picked.country || current.country || 'India',
+      latitude: picked.latitude,
+      longitude: picked.longitude,
+    }));
+  }, []);
 
   const isAvailable = ['AVAILABLE_NOW', 'AVAILABLE_TODAY'].includes(provider.availability);
   const completed = bookings.filter((booking) => booking.status === 'COMPLETED').length;
@@ -169,7 +158,12 @@ export default function ProviderProfilePage() {
     if (!user?.providerUniqueId) return;
     setSavingAddress(true);
     try {
-      const coordinates = await geocodeAddress(addressForm);
+      const lat = Number(addressForm.latitude);
+      const lng = Number(addressForm.longitude);
+      const coordinates =
+        Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0
+          ? { latitude: lat, longitude: lng }
+          : await geocodeAddress(addressForm);
       const saved = await providerApi.updatePrimaryAddress(user.providerUniqueId, {
         ...addressForm,
         ...coordinates,
@@ -359,22 +353,19 @@ export default function ProviderProfilePage() {
 
       <Modal
         open={addressEditorOpen}
+        maxWidth="max-w-2xl"
         onClose={() => setAddressEditorOpen(false)}
         title="Update Primary Service Zone Address"
-        subtitle="Used to compute travel distance and proximity to nearby customers"
+        subtitle="Pin your workshop or starting point on the map for accurate distance & tracking"
       >
         <form onSubmit={savePrimaryAddress} className="space-y-4">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={loadCurrentLocation}
-              disabled={locatingAddress}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-[#2563EB] text-xs font-bold hover:bg-blue-100"
-            >
-              <LocateFixed className="w-3.5 h-3.5" />
-              {locatingAddress ? 'Detecting GPS...' : 'Auto-Detect GPS'}
-            </button>
-          </div>
+          <LocationPickerMap
+            initialLatitude={addressForm.latitude}
+            initialLongitude={addressForm.longitude}
+            autoDetectOnMount={!Number.isFinite(Number(addressForm.latitude)) || !addressForm.addressLine1}
+            onSelectLocation={handleMapLocationPicked}
+            height="220px"
+          />
           <input
             type="text"
             required

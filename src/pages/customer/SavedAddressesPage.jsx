@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { Home, Briefcase, Building, Plus, Trash2, Edit3, Save, LocateFixed } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Home, Briefcase, Building, Plus, Trash2, Edit3, Save } from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import EmptyState from '../../components/common/EmptyState';
 import { Modal } from '../../components/ui/UiPrimitives';
+import LocationPickerMap from '../../components/map/LocationPickerMap';
 import { customerApi } from '../../api/customerApi';
 import { useNotification } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
-import { geocodeAddress, getCurrentCoordinates, reverseGeocodeCoordinates } from '../../utils/addressGeocoding';
+import { geocodeAddress } from '../../utils/addressGeocoding';
 import { useBooking } from '../../context/BookingContext';
 
 export default function SavedAddressesPage() {
@@ -15,7 +16,6 @@ export default function SavedAddressesPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingAddress, setEditingAddress] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [locatingAddress, setLocatingAddress] = useState(false);
   const [newAddr, setNewAddr] = useState({
     label: 'HOME',
     addressLine1: '',
@@ -23,6 +23,8 @@ export default function SavedAddressesPage() {
     city: '',
     state: '',
     postalCode: '',
+    latitude: null,
+    longitude: null,
   });
   const { showToast } = useNotification();
   const { user } = useAuth();
@@ -38,29 +40,19 @@ export default function SavedAddressesPage() {
     fetchAddresses();
   }, [user?.customerUniqueId]);
 
-  const loadCurrentLocation = async () => {
-    setLocatingAddress(true);
-    try {
-      const coords = await getCurrentCoordinates();
-      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
-      setNewAddr((current) => ({
-        ...current,
-        ...detectedAddress,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-      }));
-      showToast('Current GPS location loaded.', 'success');
-    } catch {
-      showToast('Could not detect GPS location. Enter address manually.', 'error');
-    } finally {
-      setLocatingAddress(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!showAddModal || editingAddress || newAddr.addressLine1 || locatingAddress) return;
-    loadCurrentLocation();
-  }, [showAddModal]);
+  const handleMapLocationPicked = useCallback((picked) => {
+    setNewAddr((current) => ({
+      ...current,
+      addressLine1: picked.addressLine1 || current.addressLine1,
+      addressLine2: picked.addressLine2 ?? current.addressLine2,
+      city: picked.city || current.city,
+      state: picked.state || current.state,
+      postalCode: picked.postalCode || current.postalCode,
+      country: picked.country || current.country || 'India',
+      latitude: picked.latitude,
+      longitude: picked.longitude,
+    }));
+  }, []);
 
   const handleDelete = (id) => {
     customerApi.deleteSavedAddress(user.customerUniqueId, id).then(() => {
@@ -69,17 +61,26 @@ export default function SavedAddressesPage() {
     });
   };
 
+  const resolveCoordinatesForSave = async (addrForm) => {
+    const lat = Number(addrForm.latitude);
+    const lng = Number(addrForm.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      return { latitude: lat, longitude: lng };
+    }
+    return geocodeAddress(addrForm);
+  };
+
   const handleAddSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const coordinates = await geocodeAddress(newAddr);
+      const coordinates = await resolveCoordinatesForSave(newAddr);
       await customerApi.addSavedAddress(user.customerUniqueId, { ...newAddr, ...coordinates });
       showToast('New address saved', 'success');
       setShowAddModal(false);
       fetchAddresses();
     } catch {
-      showToast('Could not locate that address. Check the city and PIN code.', 'error');
+      showToast('Could not locate that address. Check the map pin or PIN code.', 'error');
     } finally {
       setSaving(false);
     }
@@ -105,7 +106,7 @@ export default function SavedAddressesPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const coordinates = await geocodeAddress(newAddr);
+      const coordinates = await resolveCoordinatesForSave(newAddr);
       await customerApi.updateSavedAddress(user.customerUniqueId, editingAddress.uniqueId, {
         ...newAddr,
         ...coordinates,
@@ -156,6 +157,8 @@ export default function SavedAddressesPage() {
                 city: '',
                 state: '',
                 postalCode: '',
+                latitude: null,
+                longitude: null,
               });
               setShowAddModal(true);
             }}
@@ -234,14 +237,23 @@ export default function SavedAddressesPage() {
 
       <Modal
         open={showAddModal || Boolean(editingAddress)}
+        maxWidth="max-w-2xl"
         onClose={() => {
           setShowAddModal(false);
           setEditingAddress(null);
         }}
         title={editingAddress ? 'Edit Service Address' : 'Add Service Address'}
-        subtitle="Coordinates are resolved automatically for nearby matching"
+        subtitle="Pin your exact entrance on the map or use GPS — drag map to adjust"
       >
         <form onSubmit={editingAddress ? handleUpdate : handleAddSubmit} className="space-y-4">
+          <LocationPickerMap
+            initialLatitude={newAddr.latitude}
+            initialLongitude={newAddr.longitude}
+            autoDetectOnMount={!editingAddress && !Number.isFinite(Number(newAddr.latitude))}
+            onSelectLocation={handleMapLocationPicked}
+            height="220px"
+          />
+
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-2">
               {['HOME', 'OFFICE', 'OTHER'].map((lbl) => (
@@ -259,15 +271,6 @@ export default function SavedAddressesPage() {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={loadCurrentLocation}
-              disabled={locatingAddress}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-[#2563EB] text-xs font-bold hover:bg-blue-100"
-            >
-              <LocateFixed className="w-3.5 h-3.5" />
-              {locatingAddress ? 'Detecting...' : 'Use GPS'}
-            </button>
           </div>
 
           <input

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   MapPin,
@@ -14,6 +14,8 @@ import {
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import LeafletMapComponent from '../../components/map/LeafletMapComponent';
+import LocationPickerMap from '../../components/map/LocationPickerMap';
+import { Modal } from '../../components/ui/UiPrimitives';
 import StarRating from '../../components/common/StarRating';
 import EmptyState from '../../components/common/EmptyState';
 import { CardSkeleton } from '../../components/common/SkeletonLoader';
@@ -21,7 +23,11 @@ import { providerApi } from '../../api/providerApi';
 import { serviceApi } from '../../api/serviceApi';
 import { useBooking } from '../../context/BookingContext';
 import { useNotification } from '../../context/NotificationContext';
-import { getCurrentCoordinates, reverseGeocodeCoordinates } from '../../utils/addressGeocoding';
+import {
+  formatAccuracyBadge,
+  getCurrentCoordinates,
+  reverseGeocodeCoordinates,
+} from '../../utils/addressGeocoding';
 
 export default function FindNearbyPage() {
   const [searchParams] = useSearchParams();
@@ -44,9 +50,7 @@ export default function FindNearbyPage() {
   const [locationAccuracy, setLocationAccuracy] = useState(null);
   const [locationSource, setLocationSource] = useState('');
   const [editingLocation, setEditingLocation] = useState(false);
-  const [locationDraft, setLocationDraft] = useState({ lat: '', lng: '' });
-  const [addressDraft, setAddressDraft] = useState('');
-  const [savingAddress, setSavingAddress] = useState(false);
+  const [pendingPinLocation, setPendingPinLocation] = useState(null);
   const [searchRadius, setSearchRadius] = useState(25);
   const [selectedProvider, setSelectedProvider] = useState(null);
   const [mobileViewTab, setMobileViewTab] = useState('LIST');
@@ -110,7 +114,21 @@ export default function FindNearbyPage() {
 
     setLoading(true);
     setLocationError('');
-    getCurrentCoordinates()
+    getCurrentCoordinates({
+      targetAccuracy: 35,
+      goodAccuracy: 85,
+      maxWaitMs: 6500,
+      onCandidate: (candidate) => {
+        setLocationSource('device GPS');
+        setLocationAccuracy(candidate.accuracy);
+        setLocationCenter({
+          lat: candidate.latitude,
+          lng: candidate.longitude,
+          name: 'your current location',
+          resolved: true,
+        });
+      },
+    })
       .then((coords) => {
         setLocationSource('device GPS');
         setLocationAccuracy(coords.accuracy);
@@ -120,18 +138,19 @@ export default function FindNearbyPage() {
           name: 'your current location',
           resolved: true,
         });
+        if (coords.accuracy != null && coords.accuracy > 250) {
+          setLocationError(
+            `Approximate location detected (${formatAccuracyBadge(coords.accuracy)}). Click "Pin / Change Area" to drag the pin onto your exact spot.`
+          );
+        }
         reverseGeocodeCoordinates(coords.latitude, coords.longitude)
-          .then((address) => setLocationAddress(address.displayName || ''))
+          .then((address) => setLocationAddress(address.shortLabel || address.displayName || ''))
           .catch(() => setLocationAddress(''));
       })
-      .catch((error) => {
+      .catch(() => {
         setLoading(false);
         setLocationCenter({ lat: null, lng: null, name: 'location unavailable', resolved: false });
-        setLocationError(
-          error.message.includes('accuracy')
-            ? 'Your device returned an approximate location. Edit address below for accurate results.'
-            : 'Location permission was declined. Enter your area or allow GPS to discover nearby pros.'
-        );
+        setLocationError('Location permission declined or unavailable. Search or pin your area below.');
         setEditingLocation(true);
       });
     return undefined;
@@ -197,7 +216,7 @@ export default function FindNearbyPage() {
       return;
     }
     setLocationError('');
-    getCurrentCoordinates()
+    getCurrentCoordinates({ targetAccuracy: 35, goodAccuracy: 85, maxWaitMs: 6500 })
       .then((coords) => {
         setLocationSource('device GPS');
         setLocationAccuracy(coords.accuracy);
@@ -207,98 +226,55 @@ export default function FindNearbyPage() {
           name: 'your current location',
           resolved: true,
         });
+        if (coords.accuracy != null && coords.accuracy > 250) {
+          setLocationError(
+            `Approximate location detected (${formatAccuracyBadge(coords.accuracy)}). Use "Pin / Change Area" to drop the pin on your exact spot.`
+          );
+        }
         reverseGeocodeCoordinates(coords.latitude, coords.longitude)
-          .then((address) => setLocationAddress(address.displayName || ''))
+          .then((address) => setLocationAddress(address.shortLabel || address.displayName || ''))
           .catch(() => setLocationAddress(''));
       })
-      .catch((error) => {
-        setLocationCenter({ lat: null, lng: null, name: 'location unavailable', resolved: false });
-        setProviders([]);
-        setLocationError(
-          error.message.includes('accuracy')
-            ? 'Low GPS accuracy detected. Enter your area manually below.'
-            : 'Location permission blocked. Enter your area manually below.'
-        );
+      .catch(() => {
+        setLocationError('Location permission blocked. Search or drag the pin on the map instead.');
         setEditingLocation(true);
       });
   };
 
   const startEditingLocation = () => {
-    setLocationDraft({
-      lat: locationCenter.lat == null ? '' : String(locationCenter.lat),
-      lng: locationCenter.lng == null ? '' : String(locationCenter.lng),
-    });
-    setAddressDraft(locationAddress || locationCenter.name || '');
+    setPendingPinLocation(
+      locationCenter.resolved
+        ? {
+            latitude: locationCenter.lat,
+            longitude: locationCenter.lng,
+            shortLabel: locationAddress || locationCenter.name,
+            accuracy: locationAccuracy,
+            source: locationSource,
+          }
+        : null
+    );
     setEditingLocation(true);
   };
 
-  const applyEditedLocation = async () => {
-    if (addressDraft.trim() && addressDraft.trim() !== locationAddress) {
-      setSavingAddress(true);
-      setLocationError('');
-      try {
-        const normalizedAddress = addressDraft
-          .trim()
-          .replace(/\bTamilnadu\b/gi, 'Tamil Nadu')
-          .replace(/\bTuticorin\b/gi, 'Thoothukudi');
-        const postalCode = normalizedAddress.match(/\b\d{6}\b/)?.[0];
-        const city = normalizedAddress.match(/Thoothukudi/i)?.[0] || '';
-        const queries = [
-          normalizedAddress,
-          city ? `${city}, Tamil Nadu, India` : '',
-          postalCode && city ? `${postalCode}, ${city}, Tamil Nadu, India` : '',
-          postalCode ? `${postalCode}, Tamil Nadu, India` : '',
-        ].filter((query, index, all) => query && all.indexOf(query) === index);
-        let result = null;
-        for (const query of queries) {
-          const params = new URLSearchParams({
-            format: 'jsonv2',
-            limit: '1',
-            countrycodes: 'in',
-            addressdetails: '1',
-            q: query,
-          });
-          const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-            headers: { Accept: 'application/json' },
-          });
-          if (!response.ok) throw new Error(`Address lookup failed with status ${response.status}`);
-          const results = await response.json();
-          if (results[0]) {
-            result = results[0];
-            break;
-          }
-        }
-        if (!result) {
-          setLocationError('Address not found. Include PIN code and city or use coordinates.');
-          return;
-        }
-        setLocationAccuracy(null);
-        setLocationAddress(result.display_name || addressDraft.trim());
-        setLocationCenter({
-          lat: Number(result.lat),
-          lng: Number(result.lon),
-          name: result.display_name || addressDraft.trim(),
-          resolved: true,
-        });
-        setEditingLocation(false);
-        return;
-      } catch {
-        setLocationError('Could not look up that address. Try again or enter coordinates.');
-        return;
-      } finally {
-        setSavingAddress(false);
-      }
-    }
+  const handlePinCandidate = useCallback((picked) => {
+    setPendingPinLocation(picked);
+  }, []);
 
-    const lat = Number(locationDraft.lat);
-    const lng = Number(locationDraft.lng);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-      setLocationError('Enter valid coordinates: latitude (-90 to 90), longitude (-180 to 180).');
+  const confirmPinnedArea = () => {
+    if (!pendingPinLocation || !Number.isFinite(Number(pendingPinLocation.latitude))) {
+      setEditingLocation(false);
       return;
     }
     setLocationError('');
-    setLocationAccuracy(null);
-    setLocationCenter({ lat, lng, name: 'edited location', resolved: true });
+    setLocationAccuracy(pendingPinLocation.accuracy ?? null);
+    setLocationSource(pendingPinLocation.source || 'map pin');
+    setLocationAddress(pendingPinLocation.shortLabel || pendingPinLocation.displayName || 'Pinned Location');
+    setLocationCenter({
+      lat: Number(pendingPinLocation.latitude),
+      lng: Number(pendingPinLocation.longitude),
+      name: pendingPinLocation.shortLabel || 'pinned location',
+      resolved: true,
+    });
     setEditingLocation(false);
   };
 
@@ -362,7 +338,7 @@ export default function FindNearbyPage() {
                 onClick={startEditingLocation}
                 className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-bold text-white transition"
               >
-                <Edit3 className="h-3.5 w-3.5" /> Change Area
+                <Edit3 className="h-3.5 w-3.5" /> Pin / Change Area
               </button>
 
               <button
@@ -385,83 +361,50 @@ export default function FindNearbyPage() {
             </p>
           )}
 
-          {locationAccuracy != null && !editingLocation && (
+          {locationAccuracy != null && (
             <p className="text-xs text-slate-400">
-              Detected via {locationSource || 'GPS'} (±{Math.round(locationAccuracy)}m).{' '}
+              Detected via {locationSource || 'GPS'} ({formatAccuracyBadge(locationAccuracy)}).{' '}
               <button type="button" onClick={startEditingLocation} className="font-bold text-[#60A5FA] underline">
-                Refine location
+                Pin exact spot on map
               </button>
             </p>
           )}
-
-          {editingLocation && (
-            <div className="rounded-2xl border border-white/15 bg-white/8 p-4 space-y-3 animate-dropdown-in">
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  value={addressDraft}
-                  onChange={(e) => setAddressDraft(e.target.value)}
-                  placeholder="Enter street, area, city, or PIN code..."
-                  className="flex-1 rounded-xl border border-white/20 bg-[#0F172A] px-3.5 py-2.5 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                />
-                <button
-                  type="button"
-                  onClick={applyEditedLocation}
-                  disabled={savingAddress}
-                  className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 shrink-0"
-                >
-                  {savingAddress ? 'Searching...' : 'Apply Address'}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                <span>Coordinates:</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Lat"
-                  value={locationDraft.lat}
-                  onChange={(e) => setLocationDraft((c) => ({ ...c, lat: e.target.value }))}
-                  className="w-28 rounded-lg border border-white/20 bg-[#0F172A] px-2.5 py-1.5 text-xs text-white"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Lng"
-                  value={locationDraft.lng}
-                  onChange={(e) => setLocationDraft((c) => ({ ...c, lng: e.target.value }))}
-                  className="w-28 rounded-lg border border-white/20 bg-[#0F172A] px-2.5 py-1.5 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const lat = Number(locationDraft.lat);
-                    const lng = Number(locationDraft.lng);
-                    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-                      setLocationError('Enter valid numeric latitude and longitude.');
-                      return;
-                    }
-                    setLocationError('');
-                    setLocationAccuracy(null);
-                    setLocationCenter({ lat, lng, name: 'edited coordinates', resolved: true });
-                    setEditingLocation(false);
-                  }}
-                  className="rounded-lg border border-[#60A5FA]/40 px-3 py-1.5 text-xs font-bold text-[#60A5FA] hover:bg-white/10"
-                >
-                  Apply Coords
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingLocation(false)}
-                  className="ml-auto text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </section>
+
+      <Modal
+        open={editingLocation}
+        maxWidth="max-w-2xl"
+        onClose={() => setEditingLocation(false)}
+        title="Pin Your Exact Service Location"
+        subtitle="Drag the map under the pin or search your street/landmark for Swiggy-style precision"
+      >
+        <div className="space-y-4">
+          <LocationPickerMap
+            initialLatitude={locationCenter.lat}
+            initialLongitude={locationCenter.lng}
+            autoDetectOnMount={!locationCenter.resolved}
+            onSelectLocation={handlePinCandidate}
+            height="280px"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingLocation(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#64748B]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmPinnedArea}
+              className="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-xs"
+            >
+              Confirm Pin Location
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Mobile View Switcher */}
       <div className="md:hidden bg-white border-b border-slate-200 p-2 flex gap-2 sticky top-[68px] z-30">
