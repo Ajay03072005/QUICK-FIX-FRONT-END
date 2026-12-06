@@ -53,14 +53,37 @@ export default function LeafletMapComponent({
 
     L.control.zoom({ position: 'topright' }).addTo(map);
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    const mapboxToken = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN?.trim();
+    const tileUrl = mapboxToken
+      ? `https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token=${mapboxToken}`
+      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const tileAttribution = mapboxToken
+      ? '&copy; Mapbox &copy; OpenStreetMap contributors'
+      : '&copy; OpenStreetMap contributors';
+
+    L.tileLayer(tileUrl, {
+      attribution: tileAttribution,
       maxZoom: 19,
     }).addTo(map);
 
     mapInstanceRef.current = map;
 
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            map.invalidateSize({ animate: false });
+          })
+        : null;
+    if (resizeObserver && mapRef.current) {
+      resizeObserver.observe(mapRef.current);
+    }
+    const initTimer = window.setTimeout(() => {
+      map.invalidateSize({ animate: false });
+    }, 150);
+
     return () => {
+      window.clearTimeout(initTimer);
+      resizeObserver?.disconnect();
       if (animFrameRef.current) window.cancelAnimationFrame(animFrameRef.current);
       map.remove();
       mapInstanceRef.current = null;
