@@ -24,7 +24,6 @@ import EmptyState from '../../components/common/EmptyState';
 import { StatCard } from '../../components/ui/UiPrimitives';
 import { providerApi } from '../../api/providerApi';
 import { bookingApi } from '../../api/bookingApi';
-import { financeApi } from '../../api/financeApi';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -37,7 +36,6 @@ export default function ProviderDashboard() {
     completedJobs: 0,
     todaysEarnings: 0,
   });
-  const [earningsSummary, setEarningsSummary] = useState([]);
   const [requests, setRequests] = useState([]);
   const [activeJob, setActiveJob] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -52,32 +50,30 @@ export default function ProviderDashboard() {
     }
     setIsAvailable(user.availability === 'AVAILABLE_NOW');
 
-    Promise.all([
-      providerApi.getProviderDashboardStats(user.providerUniqueId).catch(() => ({
-        todaysJobs: 0,
-        pendingRequests: 0,
-        completedJobs: 0,
-        todaysEarnings: 0,
-      })),
-      bookingApi.getProviderBookings(user.providerUniqueId).catch(() => []),
-      financeApi.getProviderEarnings(user.providerUniqueId).catch(() => []),
-    ])
-      .then(([statsData, bookings, earnings]) => {
-        setStats(statsData || {});
-        setEarningsSummary(Array.isArray(earnings) ? earnings : []);
+    bookingApi.getProviderBookings(user.providerUniqueId)
+      .catch(() => [])
+      .then((bookings) => {
         const safeBookings = Array.isArray(bookings) ? bookings : [];
+        const now = new Date();
+        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const statusOf = (booking) => String(booking.status || '').toUpperCase();
         const incoming = safeBookings.filter((b) =>
-          ['WAITING_FOR_PROVIDER', 'WAITING_ACCEPTANCE', 'PENDING'].includes(
-            String(b.status || '').toUpperCase()
-          )
+          ['WAITING_FOR_PROVIDER', 'WAITING_ACCEPTANCE', 'PROVIDER_SELECTED', 'PENDING'].includes(statusOf(b))
         );
         setRequests(incoming);
         const active = safeBookings.find((b) =>
-          ['PROVIDER_ACCEPTED', 'CONFIRMED', 'PROVIDER_EN_ROUTE', 'IN_PROGRESS'].includes(
-            String(b.status || '').toUpperCase()
-          )
+          ['PROVIDER_ACCEPTED', 'CONFIRMED', 'PROVIDER_EN_ROUTE', 'IN_PROGRESS'].includes(statusOf(b))
         );
         setActiveJob(active || null);
+        const completed = safeBookings.filter((b) => statusOf(b) === 'COMPLETED');
+        const todaysJobs = safeBookings.filter((b) => b.bookingDate === today && statusOf(b) !== 'CUSTOMER_CANCELLED' && statusOf(b) !== 'PROVIDER_REJECTED');
+        const todaysCompleted = completed.filter((b) => b.bookingDate === today);
+        setStats({
+          todaysJobs: todaysJobs.length,
+          pendingRequests: incoming.length,
+          completedJobs: completed.length,
+          todaysEarnings: todaysCompleted.reduce((sum, b) => sum + (Number(b.totalAmount ?? b.totalPrice) || 0), 0),
+        });
       })
       .finally(() => setLoading(false));
   }, [user?.providerUniqueId]);
@@ -101,18 +97,16 @@ export default function ProviderDashboard() {
 
   const handleAcceptRequest = async (reqId) => {
     try {
-      await bookingApi.acceptBooking(reqId);
+      const accepted = await bookingApi.acceptBooking(reqId);
+      setRequests((current) => current.filter((request) => request.bookingUniqueId !== reqId));
+      setActiveJob(accepted);
+      setStats((current) => ({ ...current, pendingRequests: Math.max(0, current.pendingRequests - 1) }));
       showToast('Booking accepted! Customer notified.', 'success');
       navigate(`/provider/active-service/${reqId}`);
     } catch {
       showToast('Failed to accept booking. Please try again.', 'error');
     }
   };
-
-  const totalEarnedFromLedger = earningsSummary.reduce(
-    (sum, item) => sum + (Number(item?.amount ?? item?.netAmount) || 0),
-    0
-  );
 
   const providerDisplayName = user?.providerName || user?.name || 'Service Partner';
 
@@ -180,7 +174,7 @@ export default function ProviderDashboard() {
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             label="Today's Earnings"
-            value={`₹${(Number(stats.todaysEarnings) || totalEarnedFromLedger || 0).toLocaleString('en-IN')}`}
+            value={`₹${(Number(stats.todaysEarnings) || 0).toLocaleString('en-IN')}`}
             hint="Verified service settlements"
             icon={IndianRupee}
             accent="green"
@@ -188,7 +182,7 @@ export default function ProviderDashboard() {
           />
           <StatCard
             label="Pending Requests"
-            value={requests.length || stats.pendingRequests || 0}
+            value={stats.pendingRequests ?? requests.length}
             hint="Awaiting your response"
             icon={Clock}
             accent="amber"
@@ -196,7 +190,7 @@ export default function ProviderDashboard() {
           />
           <StatCard
             label="Today's Scheduled"
-            value={stats.todaysJobs || (activeJob ? 1 : 0)}
+            value={stats.todaysJobs ?? 0}
             hint="Confirmed appointments"
             icon={Calendar}
             accent="blue"
