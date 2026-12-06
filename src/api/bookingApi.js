@@ -8,6 +8,23 @@ const normalizeBooking = (booking) => ({
   totalPrice: booking.totalPrice ?? booking.totalAmount
 });
 
+const toApiLocalTime = (timeSlot) => {
+  if (!timeSlot) return timeSlot;
+  // The UI stores a display slot such as "10:30 AM - 11:30 AM" while the
+  // backend BookingRequestModel expects a Java LocalTime (HH:mm:ss).
+  const startTime = String(timeSlot).split('-')[0].trim();
+  const match = startTime.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return timeSlot;
+  let hours = Number(match[1]);
+  const minutes = match[2];
+  const meridiem = match[3]?.toUpperCase();
+  if (meridiem) {
+    hours = hours % 12;
+    if (meridiem === 'PM') hours += 12;
+  }
+  return `${String(hours).padStart(2, '0')}:${minutes}:00`;
+};
+
 export const bookingApi = {
   createBooking: async (customerUniqueId, bookingRequest) => {
     const payload = {
@@ -26,7 +43,7 @@ export const bookingApi = {
       recipientName: bookingRequest.recipientName,
       recipientPhone: bookingRequest.recipientPhone,
       bookingDate: bookingRequest.bookingDate,
-      bookingTime: bookingRequest.bookingTime,
+      bookingTime: toApiLocalTime(bookingRequest.bookingTime),
       providerUniqueId: bookingRequest.providerUniqueId || null,
       pricingSelection: bookingRequest.pricingSelection || null
     };

@@ -2,9 +2,9 @@
 
 ## Production environment
 
-Set `VITE_API_BASE_URL` in the Vercel project to the deployed backend origin (for example, `https://quickfix-backend-10140168701.development.catalystappsail.com`). The frontend adds `/api` centrally. In production, browser HTTP calls use the same-origin `/api` path and Vercel forwards them to Catalyst using the first rewrite in `vercel.json`; this avoids browser CORS preflight for the REST API. The configured backend origin is used to derive the secure `/ws` socket URL. Without an API URL in local development, Vite proxies `/api` to `http://localhost:8082`.
+Set `VITE_API_BASE_URL` in the Vercel project to the deployed backend origin (for example, `https://quickfix-backend-10140168701.development.catalystappsail.com`). The frontend adds `/api` centrally. In production, browser HTTP calls use the same-origin `/api` path and Vercel forwards them to Catalyst using the first rewrite in `vercel.json`; this avoids browser CORS preflight for the REST API. The configured backend origin is used to derive the secure `/ws` socket URL. Local development proxies `/api` and `/ws` to `http://localhost:9000` by default; set `VITE_DEV_BACKEND_URL` to override that backend origin.
 
-The backend must be configured separately with `TIDB_URL`, `TIDB_USERNAME`, `TIDB_PASSWORD`, `APP_JWT_SECRET` (at least 32 characters), `APP_SEED_ENABLED=false`, and `WEBSOCKET_ALLOWED_ORIGINS` (comma-separated exact origins). The application follows a direct-to-provider payment model; its API order creation and checkout verification routes are disabled.
+The backend must be configured separately with `TIDB_URL`, `TIDB_USERNAME`, `TIDB_PASSWORD`, `APP_JWT_SECRET` (at least 32 characters), `APP_SEED_ENABLED=false`, and `WEBSOCKET_ALLOWED_ORIGINS` (comma-separated exact origins). Payment order creation and verification require an authenticated customer who owns the booking or payment, and real Razorpay orders require gateway credentials on the backend.
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 

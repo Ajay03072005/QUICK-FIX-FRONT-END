@@ -1,40 +1,44 @@
 import React from 'react';
 
-export function CardSkeleton() {
+export function CardSkeleton({ count = 1, className = '' }) {
   return (
-    <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs animate-pulse space-y-4">
-      <div className="flex items-center gap-4">
-        <div className="w-14 h-14 rounded-xl bg-slate-200 shrink-0"></div>
-        <div className="flex-1 space-y-2">
-          <div className="h-4 bg-slate-200 rounded-md w-3/4"></div>
-          <div className="h-3 bg-slate-200 rounded-md w-1/2"></div>
+    <>
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className={`bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4 ${className}`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="w-11 h-11 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="w-20 h-5 rounded-full skeleton-shimmer" />
+          </div>
+          <div className="space-y-2">
+            <div className="h-4 rounded-lg skeleton-shimmer w-3/4" />
+            <div className="h-3 rounded-lg skeleton-shimmer w-full" />
+            <div className="h-3 rounded-lg skeleton-shimmer w-2/3" />
+          </div>
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+            <div className="h-5 rounded-lg skeleton-shimmer w-20" />
+            <div className="h-8 rounded-xl skeleton-shimmer w-24" />
+          </div>
         </div>
-      </div>
-      <div className="space-y-2 pt-2">
-        <div className="h-3 bg-slate-200 rounded-md w-full"></div>
-        <div className="h-3 bg-slate-200 rounded-md w-5/6"></div>
-      </div>
-      <div className="flex justify-between items-center pt-2">
-        <div className="h-6 bg-slate-200 rounded-lg w-24"></div>
-        <div className="h-9 bg-slate-200 rounded-xl w-28"></div>
-      </div>
-    </div>
+      ))}
+    </>
   );
 }
 
-export function TableRowSkeleton() {
+export function TableRowSkeleton({ cols = 5, rows = 5 }) {
   return (
-    <div className="flex items-center justify-between p-4 border-b border-slate-100 animate-pulse">
-      <div className="flex items-center gap-3 w-1/3">
-        <div className="w-10 h-10 bg-slate-200 rounded-lg"></div>
-        <div className="space-y-1.5 flex-1">
-          <div className="h-3.5 bg-slate-200 rounded w-full"></div>
-          <div className="h-3 bg-slate-200 rounded w-2/3"></div>
-        </div>
-      </div>
-      <div className="h-4 bg-slate-200 rounded w-20"></div>
-      <div className="h-6 bg-slate-200 rounded-full w-24"></div>
-      <div className="h-8 bg-slate-200 rounded-lg w-20"></div>
-    </div>
+    <>
+      {Array.from({ length: rows }).map((_, rowIdx) => (
+        <tr key={rowIdx} className="border-b border-slate-100">
+          {Array.from({ length: cols }).map((__, colIdx) => (
+            <td key={colIdx} className="p-4">
+              <div className="h-4 rounded-lg skeleton-shimmer w-full" />
+            </td>
+          ))}
+        </tr>
+      ))}
+    </>
   );
 }

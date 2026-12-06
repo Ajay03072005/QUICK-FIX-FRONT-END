@@ -1,22 +1,43 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Wrench, CheckCircle2, Clock, DollarSign, ArrowRight, ShieldCheck, MapPin,
-  User, AlertCircle, PlayCircle, ToggleLeft, ToggleRight, Sparkles, Phone,
-  TrendingUp, Award, Calendar, Compass, Briefcase, Zap, Bell, ChevronRight,
-  Sliders, Star, ArrowUpRight
+  Wrench,
+  CheckCircle2,
+  Clock,
+  IndianRupee,
+  ArrowRight,
+  ShieldCheck,
+  MapPin,
+  Navigation,
+  Calendar,
+  Compass,
+  Briefcase,
+  Bell,
+  ChevronRight,
+  Sliders,
+  TrendingUp,
 } from 'lucide-react';
 import ProviderPortalNav from '../../components/provider/ProviderPortalNav';
 import Footer from '../../components/common/Footer';
+import StatusBadge from '../../components/common/StatusBadge';
+import EmptyState from '../../components/common/EmptyState';
+import { StatCard } from '../../components/ui/UiPrimitives';
 import { providerApi } from '../../api/providerApi';
 import { bookingApi } from '../../api/bookingApi';
+import { financeApi } from '../../api/financeApi';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 
 export default function ProviderDashboard() {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const [isAvailable, setIsAvailable] = useState(user?.availability === 'AVAILABLE_NOW');
-  const [stats, setStats] = useState({ todaysJobs: 0, pendingRequests: 0, completedJobs: 0, todaysEarnings: 0 });
+  const [stats, setStats] = useState({
+    todaysJobs: 0,
+    pendingRequests: 0,
+    completedJobs: 0,
+    todaysEarnings: 0,
+  });
+  const [earningsSummary, setEarningsSummary] = useState([]);
   const [requests, setRequests] = useState([]);
   const [activeJob, setActiveJob] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -33,15 +54,29 @@ export default function ProviderDashboard() {
 
     Promise.all([
       providerApi.getProviderDashboardStats(user.providerUniqueId).catch(() => ({
-        todaysJobs: 0, pendingRequests: 0, completedJobs: 0, todaysEarnings: 0
+        todaysJobs: 0,
+        pendingRequests: 0,
+        completedJobs: 0,
+        todaysEarnings: 0,
       })),
-      bookingApi.getProviderBookings(user.providerUniqueId).catch(() => [])
+      bookingApi.getProviderBookings(user.providerUniqueId).catch(() => []),
+      financeApi.getProviderEarnings(user.providerUniqueId).catch(() => []),
     ])
-      .then(([statsData, bookings]) => {
-        setStats(statsData);
+      .then(([statsData, bookings, earnings]) => {
+        setStats(statsData || {});
+        setEarningsSummary(Array.isArray(earnings) ? earnings : []);
         const safeBookings = Array.isArray(bookings) ? bookings : [];
-        setRequests(safeBookings.filter(b => b.status === 'WAITING_ACCEPTANCE'));
-        const active = safeBookings.find(b => b.status === 'PROVIDER_ACCEPTED' || b.status === 'IN_PROGRESS');
+        const incoming = safeBookings.filter((b) =>
+          ['WAITING_FOR_PROVIDER', 'WAITING_ACCEPTANCE', 'PENDING'].includes(
+            String(b.status || '').toUpperCase()
+          )
+        );
+        setRequests(incoming);
+        const active = safeBookings.find((b) =>
+          ['PROVIDER_ACCEPTED', 'CONFIRMED', 'PROVIDER_EN_ROUTE', 'IN_PROGRESS'].includes(
+            String(b.status || '').toUpperCase()
+          )
+        );
         setActiveJob(active || null);
       })
       .finally(() => setLoading(false));
@@ -49,242 +84,234 @@ export default function ProviderDashboard() {
 
   const toggleAvailability = async () => {
     const nextState = !isAvailable;
+    const nextValue = nextState ? 'AVAILABLE_NOW' : 'OFFLINE';
     setIsAvailable(nextState);
     try {
-      await providerApi.updateAvailability(user.providerUniqueId || user.id, nextState ? 'AVAILABLE_NOW' : 'OFFLINE');
-      showToast(`Status: ${nextState ? 'ONLINE (Accepting Jobs)' : 'OFFLINE (Paused)'}`, nextState ? 'success' : 'info');
+      await providerApi.updateAvailability(user.providerUniqueId || user.id, nextValue);
+      updateUser?.({ availability: nextValue });
+      showToast(
+        `Status updated: ${nextState ? 'ONLINE (Accepting Requests)' : 'OFFLINE (Paused)'}`,
+        nextState ? 'success' : 'info'
+      );
     } catch {
-      showToast('Could not update availability. Please try again.', 'error');
+      setIsAvailable(!nextState);
+      showToast('Could not update availability. Try again.', 'error');
     }
   };
 
   const handleAcceptRequest = async (reqId) => {
     try {
       await bookingApi.acceptBooking(reqId);
-      showToast('Booking request accepted! Customer notified.', 'success');
+      showToast('Booking accepted! Customer notified.', 'success');
       navigate(`/provider/active-service/${reqId}`);
     } catch {
       showToast('Failed to accept booking. Please try again.', 'error');
     }
   };
 
+  const totalEarnedFromLedger = earningsSummary.reduce(
+    (sum, item) => sum + (Number(item?.amount ?? item?.netAmount) || 0),
+    0
+  );
+
   const providerDisplayName = user?.providerName || user?.name || 'Service Partner';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8fafc] font-sans antialiased text-slate-800">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <ProviderPortalNav />
 
-      {/* Clean, Compact Header */}
-      <div className="bg-white border-b border-slate-200/80">
-        <div className="container mx-auto max-w-6xl px-4 lg:px-8 py-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            
-            {/* Title & Pro Badges */}
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                  Welcome back, {providerDisplayName}
-                </h1>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Verified Pro
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 font-medium">
-                Real-time dispatch overview & daily booking management
-              </p>
+      {/* Partner Top Bar */}
+      <section className="bg-white border-b border-slate-200/80">
+        <div className="container mx-auto max-w-6xl px-4 lg:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">
+                {providerDisplayName}
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-[#16A34A] border border-emerald-200">
+                <ShieldCheck className="w-3.5 h-3.5" /> Verified Partner
+              </span>
             </div>
+            <p className="text-xs text-[#64748B]">
+              Manage incoming dispatch requests, active visits, and daily payouts
+            </p>
+          </div>
 
-            {/* Compact Availability Status Toggle */}
-            <div className="flex items-center gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-2 self-start sm:self-auto">
-              <div className="flex items-center gap-2 px-2">
-                <span className={`w-2.5 h-2.5 rounded-full ${isAvailable ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                <span className="text-xs font-semibold text-slate-700">
-                  {isAvailable ? 'Online & Ready' : 'Currently Offline'}
-                </span>
-              </div>
-
-              <button
-                onClick={toggleAvailability}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition active:scale-95 ${
-                  isAvailable
-                    ? 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-xs'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+          {/* Availability Toggle */}
+          <button
+            type="button"
+            onClick={toggleAvailability}
+            className={`flex items-center gap-3 px-4 py-2.5 rounded-2xl border transition self-start sm:self-auto ${
+              isAvailable
+                ? 'bg-emerald-50 border-emerald-200 text-[#16A34A]'
+                : 'bg-[#F8FAFC] border-slate-200 text-[#64748B]'
+            }`}
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                isAvailable ? 'bg-[#16A34A] animate-pulse' : 'bg-slate-400'
+              }`}
+            />
+            <div className="text-left">
+              <span className="block text-[10px] font-bold uppercase tracking-wider leading-none">
+                Dispatch Status
+              </span>
+              <span className="block text-xs font-extrabold mt-0.5">
+                {isAvailable ? 'Online & Available' : 'Offline / Paused'}
+              </span>
+            </div>
+            <span
+              className={`ml-2 w-10 h-5 rounded-full p-0.5 transition ${
+                isAvailable ? 'bg-[#16A34A]' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                  isAvailable ? 'translate-x-5' : 'translate-x-0'
                 }`}
-              >
-                {isAvailable ? 'Pause Dispatch' : 'Go Online'}
-              </button>
-            </div>
-
-          </div>
+              />
+            </span>
+          </button>
         </div>
-      </div>
+      </section>
 
-      <main className="container mx-auto max-w-6xl px-4 lg:px-8 py-8 flex-1 space-y-6">
-        
-        {/* Crisp KPI Metrics Row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          
-          {/* Card 1: Revenue */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 hover:border-slate-300 transition">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Today's Revenue</span>
-              <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs">
-                ₹
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              ₹{stats.todaysEarnings.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
-              <TrendingUp className="w-3.5 h-3.5" /> Net payouts credited
-            </div>
-          </div>
+      <main className="container mx-auto max-w-6xl px-4 lg:px-8 py-8 flex-1 space-y-8 animate-fadeIn">
+        {/* KPI Row */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            label="Today's Earnings"
+            value={`₹${(Number(stats.todaysEarnings) || totalEarnedFromLedger || 0).toLocaleString('en-IN')}`}
+            hint="Verified service settlements"
+            icon={IndianRupee}
+            accent="green"
+            onClick={() => navigate('/provider/history')}
+          />
+          <StatCard
+            label="Pending Requests"
+            value={requests.length || stats.pendingRequests || 0}
+            hint="Awaiting your response"
+            icon={Clock}
+            accent="amber"
+            onClick={() => navigate('/provider/booking-requests')}
+          />
+          <StatCard
+            label="Today's Scheduled"
+            value={stats.todaysJobs || (activeJob ? 1 : 0)}
+            hint="Confirmed appointments"
+            icon={Calendar}
+            accent="blue"
+            onClick={() => navigate('/provider/active-service')}
+          />
+          <StatCard
+            label="Completed Jobs"
+            value={stats.completedJobs || 0}
+            hint="Lifetime customer completions"
+            icon={CheckCircle2}
+            accent="navy"
+            onClick={() => navigate('/provider/history')}
+          />
+        </section>
 
-          {/* Card 2: New Inquiries */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 hover:border-slate-300 transition">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">New Inquiries</span>
-              <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs ${stats.pendingRequests > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
-                <Bell className="w-3.5 h-3.5" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {stats.pendingRequests}
-            </div>
-            <div className="text-[11px] text-slate-500 font-medium">
-              {stats.pendingRequests > 0 ? 'Awaiting your acceptance' : 'No pending inquiries'}
-            </div>
-          </div>
-
-          {/* Card 3: Completed Jobs */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 hover:border-slate-300 transition">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Completed Jobs</span>
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {stats.completedJobs}
-            </div>
-            <div className="text-[11px] text-slate-500 font-medium">
-              Total fulfilled bookings
-            </div>
-          </div>
-
-          {/* Card 4: Scheduled Today */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2 hover:border-slate-300 transition">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Scheduled Today</span>
-              <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-xs">
-                <Calendar className="w-3.5 h-3.5" />
-              </div>
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {stats.todaysJobs}
-            </div>
-            <div className="text-[11px] text-slate-500 font-medium">
-              Confirmed arrival tasks
-            </div>
-          </div>
-
-        </div>
-
-        {/* Active Job Highlight (When an active job exists) */}
+        {/* Active Job Banner */}
         {activeJob && (
-          <div className="bg-gradient-to-r from-[#14213d] to-[#1e293b] text-white p-6 rounded-2xl shadow-md border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-5">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 bg-amber-400/20 text-amber-300 text-[11px] font-bold uppercase rounded-md border border-amber-400/30 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-                  Active Job in Progress
+          <section className="bg-[#14213D] text-white rounded-2xl p-6 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative overflow-hidden">
+            <div className="absolute -right-16 -top-16 w-56 h-56 rounded-full bg-[#2563EB]/20 blur-3xl pointer-events-none" />
+            <div className="space-y-1.5 relative z-10">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#F59E0B]">
+                  Active Job In Queue
                 </span>
-                <span className="text-xs text-slate-400 font-mono">#{activeJob.bookingUniqueId || activeJob.uniqueId}</span>
+                <StatusBadge status={activeJob.status} />
               </div>
-              <h2 className="text-lg font-bold text-white">{activeJob.serviceName}</h2>
-              <p className="text-xs text-slate-300 flex items-center gap-2 flex-wrap">
-                <span>Customer: <strong className="text-white">{activeJob.recipientName || activeJob.customerName}</strong></span>
+              <h2 className="text-xl font-extrabold">{activeJob.serviceName || 'Customer Service'}</h2>
+              <p className="text-xs text-slate-300 flex flex-wrap items-center gap-3">
+                <span>Customer: {activeJob.customerName || 'Verified Customer'}</span>
                 <span>•</span>
-                <span className="flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-blue-400" /> {activeJob.customerAddress || 'Service Address'}
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" /> {activeJob.customerAddress}
                 </span>
-                {activeJob.distanceKm && <span>• {activeJob.distanceKm} km</span>}
               </p>
             </div>
 
             <Link
-              to={`/provider/active-service/${activeJob.bookingUniqueId || activeJob.uniqueId}`}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5 shrink-0"
+              to={`/provider/active-service/${activeJob.bookingUniqueId}`}
+              className="relative z-10 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-2 self-start lg:self-auto shrink-0 transition"
             >
-              Open Job Actions <ArrowRight className="w-4 h-4" />
+              <Navigation className="w-4 h-4" /> Open Live Execution <ArrowRight className="w-4 h-4" />
             </Link>
-          </div>
+          </section>
         )}
 
-        {/* Split Grid: Incoming Requests (Left 8) + Quick Actions (Right 4) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          
-          {/* Left Column: Requests Queue */}
-          <div className="lg:col-span-8 bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-amber-500" /> Incoming Booking Requests
-                </h2>
-                <p className="text-xs text-slate-500">Customer requests dispatched in your service radius</p>
-              </div>
-
-              <Link
-                to="/provider/booking-requests"
-                className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
-              >
-                View Full Queue ({requests.length}) <ChevronRight className="w-3.5 h-3.5" />
+          {/* Incoming Queue (7 Cols) */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#0F172A]">Incoming Booking Requests</h2>
+              <Link to="/provider/booking-requests" className="text-xs font-bold text-[#2563EB] hover:underline">
+                View all →
               </Link>
             </div>
 
-            {requests.length === 0 ? (
-              <div className="py-10 text-center space-y-2">
-                <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <h3 className="font-bold text-sm text-slate-700">No New Requests Pending</h3>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  Keep your dispatch status <strong className="text-emerald-600">Online</strong> to receive nearby booking requests as soon as customers book.
-                </p>
+            {loading ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-[#64748B]">
+                Loading incoming queue...
               </div>
+            ) : requests.length === 0 ? (
+              <EmptyState
+                icon={Briefcase}
+                title="No pending requests right now"
+                description="Stay online and ensure your coverage area & services are up to date to receive bookings."
+                actionLabel="Explore Eligible Services"
+                onAction={() => navigate('/provider/services/discover')}
+              />
             ) : (
-              <div className="space-y-3">
-                {requests.map((req) => (
+              <div className="space-y-4">
+                {requests.slice(0, 4).map((req) => (
                   <div
-                    key={req.bookingUniqueId || req.uniqueId}
-                    className="p-4 rounded-xl border border-slate-200/80 hover:border-blue-300 hover:shadow-xs transition bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    key={req.bookingUniqueId}
+                    className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-4"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-slate-900 text-sm">{req.serviceName}</h4>
-                        <span className="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-bold rounded-md">
-                          New Request
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="text-[11px] font-mono font-bold text-[#2563EB]">
+                          #{req.bookingUniqueId}
+                        </span>
+                        <h3 className="text-base font-extrabold text-[#0F172A]">{req.serviceName}</h3>
+                        <p className="text-xs text-[#64748B] mt-0.5">
+                          Customer: <strong className="text-[#0F172A]">{req.customerName || 'Customer'}</strong>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[10px] font-bold uppercase text-[#64748B] block">Est. Fare</span>
+                        <span className="text-lg font-extrabold text-[#16A34A] tabular-nums">
+                          ₹{req.totalPrice || 400}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600">
-                        Customer: <strong className="text-slate-800">{req.recipientName || req.customerName}</strong> • {req.customerAddress || 'Address on file'}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Scheduled for: <strong className="text-slate-700">{req.bookingDate} at {req.bookingTime}</strong>
-                      </p>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <div className="text-right">
-                        <span className="block text-[10px] font-semibold text-slate-400 uppercase">Estimated Fare</span>
-                        <span className="text-base font-bold text-blue-600">₹{req.totalPrice || req.totalAmount || 350}</span>
-                      </div>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-[#64748B] bg-[#F8FAFC] p-3 rounded-xl border border-slate-200/60">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[#2563EB]" /> {req.bookingDate} • {req.bookingTime}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" /> {req.customerAddress}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
                       <button
-                        onClick={() => handleAcceptRequest(req.bookingUniqueId || req.uniqueId)}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                        type="button"
+                        onClick={() => handleAcceptRequest(req.bookingUniqueId)}
+                        className="flex-1 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold transition"
                       >
-                        Accept Job
+                        Accept Request
                       </button>
+                      <Link
+                        to="/provider/booking-requests"
+                        className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC]"
+                      >
+                        Details
+                      </Link>
                     </div>
                   </div>
                 ))}
@@ -292,69 +319,64 @@ export default function ProviderDashboard() {
             )}
           </div>
 
-          {/* Right Column: Shortcuts & Operations */}
-          <div className="lg:col-span-4 space-y-4">
-            
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
-              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Partner Operations</h3>
-              
-              <div className="space-y-1.5">
-                <Link
-                  to="/provider/services"
-                  className="p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition flex items-center justify-between text-xs font-semibold text-slate-700 group"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Wrench className="w-4 h-4 text-blue-600" /> My Offered Services
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition" />
-                </Link>
+          {/* Right Partner Shortcuts & Earnings (5 Cols) */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-[#16A34A]" /> Partner Operations
+                </h2>
+                <span className="text-[11px] font-bold text-[#64748B]">Quick Actions</span>
+              </div>
 
-                <Link
-                  to="/provider/services/discover"
-                  className="p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition flex items-center justify-between text-xs font-semibold text-slate-700 group"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Compass className="w-4 h-4 text-amber-600" /> Explore & Apply for Trades
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-amber-600 transition" />
-                </Link>
-
-                <Link
-                  to="/provider/availability"
-                  className="p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition flex items-center justify-between text-xs font-semibold text-slate-700 group"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Calendar className="w-4 h-4 text-emerald-600" /> Working Hours & Schedule
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition" />
-                </Link>
-
-                <Link
-                  to="/provider/history"
-                  className="p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition flex items-center justify-between text-xs font-semibold text-slate-700 group"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Briefcase className="w-4 h-4 text-purple-600" /> Service Job History
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-purple-600 transition" />
-                </Link>
+              <div className="divide-y divide-slate-100">
+                {[
+                  {
+                    title: 'Discover & Apply for Services',
+                    sub: 'Read guidance checklists & expand categories',
+                    to: '/provider/services/discover',
+                    icon: Compass,
+                  },
+                  {
+                    title: 'Manage Weekly Working Hours',
+                    sub: 'Customize active shift days & time windows',
+                    to: '/provider/availability',
+                    icon: Sliders,
+                  },
+                  {
+                    title: 'My Approved Services',
+                    sub: 'Track active & pending authorizations',
+                    to: '/provider/services',
+                    icon: Wrench,
+                  },
+                  {
+                    title: 'Alerts & Notifications',
+                    sub: 'Recent requests & settlement logs',
+                    to: '/provider/notifications',
+                    icon: Bell,
+                  },
+                ].map((action) => (
+                  <Link
+                    key={action.to}
+                    to={action.to}
+                    className="flex items-center gap-3 py-3.5 hover:bg-[#F8FAFC] px-2 rounded-xl transition group"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
+                      <action.icon className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-extrabold text-[#0F172A] group-hover:text-[#2563EB] transition">
+                        {action.title}
+                      </p>
+                      <p className="text-[11px] text-[#64748B] truncate">{action.sub}</p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#64748B]" />
+                  </Link>
+                ))}
               </div>
             </div>
-
-            {/* Quality Standard Card */}
-            <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200/80 space-y-2">
-              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-amber-500" /> Pro Quality Standard
-              </span>
-              <p className="text-[11px] text-slate-500 leading-relaxed font-normal">
-                Maintain 4.8★+ customer ratings and prompt response times to unlock higher visibility in customer searches.
-              </p>
-            </div>
-
           </div>
-
         </div>
-
       </main>
 
       <Footer />

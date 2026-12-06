@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, XCircle, MapPin, Calendar, Clock, User, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, XCircle, MapPin, Calendar } from 'lucide-react';
 import ProviderPortalNav from '../../components/provider/ProviderPortalNav';
 import Footer from '../../components/common/Footer';
 import EmptyState from '../../components/common/EmptyState';
+import { Modal } from '../../components/ui/UiPrimitives';
 import { bookingApi } from '../../api/bookingApi';
 import { useNotification } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
@@ -18,104 +19,152 @@ export default function BookingRequestsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (user?.providerUniqueId) fetchRequests();
-  }, [user]);
-
   const fetchRequests = () => {
-    bookingApi.getProviderBookings(user.providerUniqueId).then(data => {
-      setRequests(data.filter(b => b.status === 'WAITING_FOR_PROVIDER' || b.status === 'PENDING'));
+    if (!user?.providerUniqueId) {
       setLoading(false);
-    });
+      return;
+    }
+    bookingApi
+      .getProviderBookings(user.providerUniqueId)
+      .then((data) => {
+        const list = Array.isArray(data) ? data : [];
+        setRequests(
+          list.filter((b) =>
+            ['WAITING_FOR_PROVIDER', 'WAITING_ACCEPTANCE', 'PENDING'].includes(
+              String(b.status || '').toUpperCase()
+            )
+          )
+        );
+      })
+      .finally(() => setLoading(false));
   };
 
+  useEffect(() => {
+    fetchRequests();
+  }, [user]);
+
   const handleAccept = async (id) => {
-    await bookingApi.acceptBookingRequest(id);
-    showToast('Booking Accepted!', 'success');
-    navigate(`/provider/active-service/${id}`);
+    try {
+      await bookingApi.acceptBookingRequest(id);
+      showToast('Booking Accepted! Redirecting to active visit...', 'success');
+      navigate(`/provider/active-service/${id}`);
+    } catch {
+      showToast('Unable to accept this booking right now.', 'error');
+    }
   };
 
   const handleReject = async () => {
-    if (rejectingId) {
+    if (!rejectingId) return;
+    try {
       await bookingApi.rejectBookingRequest(rejectingId, rejectReason);
-      showToast('Booking Request Rejected', 'info');
+      showToast('Booking Request Declined', 'info');
       setRejectingId(null);
       setRejectReason('');
       fetchRequests();
+    } catch {
+      showToast('Failed to decline request.', 'error');
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <ProviderPortalNav />
 
-      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-6 max-w-4xl">
+      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-6 max-w-4xl animate-fadeIn">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Incoming Booking Requests</h1>
-          <p className="text-xs text-slate-500">Accept or decline requests from nearby customers</p>
+          <h1 className="text-2xl font-extrabold text-[#0F172A]">Incoming Booking Requests</h1>
+          <p className="text-xs text-[#64748B]">Review scope, travel distance, and accept nearby customer requests</p>
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading requests...</div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-[#64748B]">
+            Loading pending requests...
+          </div>
         ) : requests.length === 0 ? (
           <EmptyState
             title="No Pending Booking Requests"
-            description="You have responded to all incoming customer requests."
+            description="You have responded to all incoming customer dispatch requests."
+            actionLabel="Return to Dashboard"
+            onAction={() => navigate('/provider/dashboard')}
           />
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-5">
             {requests.map((req) => (
               <div
                 key={req.bookingUniqueId}
-                className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-md space-y-4"
+                className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4"
               >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <span className="px-3 py-1 bg-amber-50 text-amber-800 text-xs font-bold rounded-full border border-amber-200">
                     New Request
                   </span>
-                  <span className="text-xs font-bold text-slate-400">ID: {req.bookingUniqueId}</span>
+                  <span className="text-xs font-mono font-bold text-[#64748B]">
+                    ID: {req.bookingUniqueId}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div>
-                    <span className="block font-bold text-slate-400 uppercase">Service Requested</span>
-                    <h3 className="font-extrabold text-slate-900 text-lg">{req.serviceName}</h3>
+                    <span className="block font-bold text-[#64748B] uppercase text-[10px]">
+                      Service Requested
+                    </span>
+                    <h2 className="font-extrabold text-[#0F172A] text-lg mt-0.5">{req.serviceName}</h2>
                   </div>
 
                   <div>
-                    <span className="block font-bold text-slate-400 uppercase">Customer Name</span>
-                    <p className="font-bold text-slate-800 text-base">{req.customerName || 'Rahul'}</p>
+                    <span className="block font-bold text-[#64748B] uppercase text-[10px]">
+                      Customer
+                    </span>
+                    <p className="font-bold text-[#0F172A] text-base mt-0.5">
+                      {req.customerName || 'Verified Customer'}
+                    </p>
                   </div>
 
-                  <div>
-                    <span className="block font-bold text-slate-400 uppercase">Location</span>
-                    <p className="font-semibold text-slate-700">{req.customerAddress} ({req.distanceKm || '2.4'} km away)</p>
+                  <div className="flex items-start gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-slate-200/70">
+                    <MapPin className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold text-[#0F172A] block">Customer Location</span>
+                      <span className="text-[#64748B]">
+                        {req.customerAddress} ({req.distanceKm || '2.4'} km away)
+                      </span>
+                    </div>
                   </div>
 
-                  <div>
-                    <span className="block font-bold text-slate-400 uppercase">Scheduled Slot</span>
-                    <p className="font-semibold text-indigo-600">{req.bookingDate} at {req.bookingTime}</p>
+                  <div className="flex items-start gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-slate-200/70">
+                    <Calendar className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold text-[#0F172A] block">Scheduled Window</span>
+                      <span className="text-[#2563EB] font-bold">
+                        {req.bookingDate} at {req.bookingTime}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Estimated Job Price</span>
-                    <span className="text-2xl font-extrabold text-indigo-600">₹{req.totalPrice || 450}</span>
+                    <span className="text-[10px] font-bold uppercase text-[#64748B] block">
+                      Estimated Payout Fare
+                    </span>
+                    <span className="text-xl font-extrabold text-[#16A34A] tabular-nums">
+                      ₹{req.totalPrice || 400}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     <button
+                      type="button"
                       onClick={() => setRejectingId(req.bookingUniqueId)}
-                      className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl transition"
+                      className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-[#DC2626] hover:bg-red-100 text-xs font-bold inline-flex items-center gap-1.5 transition"
                     >
-                      Reject
+                      <XCircle className="w-4 h-4" /> Decline
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleAccept(req.bookingUniqueId)}
-                      className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition"
+                      className="px-5 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition"
                     >
-                      Accept Request
+                      <CheckCircle2 className="w-4 h-4" /> Accept Booking
                     </button>
                   </div>
                 </div>
@@ -125,36 +174,38 @@ export default function BookingRequestsPage() {
         )}
       </main>
 
-      {/* Reject Modal */}
-      {rejectingId && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900">Decline Booking Request</h3>
-            <p className="text-xs text-slate-500">Optionally provide a reason for declining this request.</p>
-            <textarea
-              rows={3}
-              placeholder="e.g. Schedule overlap, outside service zone..."
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-            ></textarea>
-            <div className="flex gap-3">
-              <button
-                onClick={() => setRejectingId(null)}
-                className="flex-1 py-2.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleReject}
-                className="flex-1 py-2.5 bg-rose-600 text-white text-xs font-bold rounded-xl"
-              >
-                Confirm Reject
-              </button>
-            </div>
+      <Modal
+        open={Boolean(rejectingId)}
+        onClose={() => setRejectingId(null)}
+        title="Decline Booking Request"
+        subtitle="Provide a brief note so the customer can re-assign quickly"
+      >
+        <div className="space-y-4">
+          <textarea
+            rows="3"
+            placeholder="Optional reason (e.g., Currently occupied on another call)..."
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRejectingId(null)}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#64748B]"
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              onClick={handleReject}
+              className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold"
+            >
+              Confirm Decline
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
 
       <Footer />
     </div>

@@ -1,10 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MapPin, Plus, Calendar, Clock, ChevronRight, CheckCircle2, Home, Briefcase, Building, Pencil, X, Save } from 'lucide-react';
+import {
+  MapPin,
+  Plus,
+  Calendar,
+  Clock,
+  ChevronRight,
+  CheckCircle2,
+  Home,
+  Briefcase,
+  Building,
+  Pencil,
+  Save,
+  LocateFixed,
+} from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import BookingStepper from '../../components/booking/BookingStepper';
 import PriceBreakdown from '../../components/booking/PriceBreakdown';
+import { Modal } from '../../components/ui/UiPrimitives';
 import { useBooking } from '../../context/BookingContext';
 import { customerApi } from '../../api/customerApi';
 import { useAuth } from '../../context/AuthContext';
@@ -18,21 +32,49 @@ export default function SelectAddressPage() {
   const { bookingDraft, updateDraft } = useBooking();
   const [addresses, setAddresses] = useState([]);
   const [selectedAddrId, setSelectedAddrId] = useState(bookingDraft.address?.id || null);
-  const [date, setDate] = useState(bookingDraft.bookingDate || new Date(Date.now() + 86400000).toISOString().split('T')[0]);
-  const [timeSlot, setTimeSlot] = useState(bookingDraft.bookingTime || '10:30 AM');
+  const [date, setDate] = useState(
+    bookingDraft.bookingDate || new Date(Date.now() + 86400000).toISOString().split('T')[0]
+  );
+  const [timeSlot, setTimeSlot] = useState(bookingDraft.bookingTime || '10:30 AM - 11:30 AM');
   const [showAddModal, setShowAddModal] = useState(false);
-  const [newAddr, setNewAddr] = useState({ label: 'HOME', addressLine1: '', addressLine2: '', city: '', state: '', postalCode: '' });
+  const [newAddr, setNewAddr] = useState({
+    label: 'HOME',
+    addressLine1: '',
+    addressLine2: '',
+    city: '',
+    state: '',
+    postalCode: '',
+  });
   const [editingAddress, setEditingAddress] = useState(null);
   const [savingAddress, setSavingAddress] = useState(false);
   const [locatingAddress, setLocatingAddress] = useState(false);
   const navigate = useNavigate();
 
+  const loadCurrentLocation = async () => {
+    setLocatingAddress(true);
+    try {
+      const coords = await getCurrentCoordinates();
+      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
+      setNewAddr((current) => ({
+        ...current,
+        ...detectedAddress,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      }));
+      showToast('Current GPS address loaded. Review before saving.', 'success');
+    } catch {
+      showToast('Could not read GPS location. Enter address manually.', 'error');
+    } finally {
+      setLocatingAddress(false);
+    }
+  };
+
   useEffect(() => {
     if (user?.customerUniqueId) {
-      customerApi.getSavedAddresses(user.customerUniqueId).then(data => {
-        setAddresses(data);
+      customerApi.getSavedAddresses(user.customerUniqueId).then((data) => {
+        setAddresses(data || []);
         if (data && data.length > 0) {
-          const matched = bookingDraft.address ? data.find(a => a.id === bookingDraft.address.id) : null;
+          const matched = bookingDraft.address ? data.find((a) => a.id === bookingDraft.address.id) : null;
           const current = matched || data[0];
           setSelectedAddrId(current.id);
           updateDraft({ address: current });
@@ -43,13 +85,59 @@ export default function SelectAddressPage() {
 
   useEffect(() => {
     if (!showAddModal || editingAddress || newAddr.addressLine1 || locatingAddress) return;
-    useCurrentLocation();
+    loadCurrentLocation();
   }, [showAddModal]);
+
+  useEffect(() => {
+    if (
+      bookingDraft.service?.uniqueId &&
+      (!bookingDraft.serviceCharge || Number(bookingDraft.serviceCharge) <= 0 || !bookingDraft.pricingSelection)
+    ) {
+      serviceApi
+        .getPricingConfig(bookingDraft.service.uniqueId)
+        .then((config) => {
+          if (!config) return;
+          const initialOpts = [];
+          if (Array.isArray(config.optionGroups)) {
+            config.optionGroups.forEach((grp) => {
+              if (Array.isArray(grp.options) && grp.options.length > 0 && grp.isRequired) {
+                initialOpts.push({ groupId: grp.id, optionIds: [grp.options[0].id] });
+              }
+            });
+          }
+          const defaultPkgId =
+            Array.isArray(config.packages) && config.packages.length > 0 ? config.packages[0].id : null;
+          const payload = {
+            serviceUniqueId: bookingDraft.service.uniqueId,
+            packageId: defaultPkgId,
+            selectedOptions: initialOpts,
+            quantities: [],
+          };
+          return serviceApi.calculatePrice(payload).then((calc) => {
+            const subtotal =
+              calc?.subtotal != null && Number(calc.subtotal) > 0
+                ? Number(calc.subtotal)
+                : Number(bookingDraft.service.startingPrice) > 0
+                ? Number(bookingDraft.service.startingPrice)
+                : 300;
+            updateDraft({
+              serviceCharge: subtotal,
+              pricingSelection: payload,
+              priceBreakdown: calc?.breakdown || [],
+            });
+          });
+        })
+        .catch(() => {});
+    }
+  }, [bookingDraft.service?.uniqueId]);
 
   const handleSelectAddress = (addr) => {
     setSelectedAddrId(addr.id);
     const changedAddress = bookingDraft.address?.id !== addr.id;
-    updateDraft({ address: addr, ...(changedAddress ? { bookingUniqueId: undefined, provider: null } : {}) });
+    updateDraft({
+      address: addr,
+      ...(changedAddress ? { bookingUniqueId: undefined, provider: null } : {}),
+    });
   };
 
   const handleAddNewAddress = async (e) => {
@@ -57,12 +145,17 @@ export default function SelectAddressPage() {
     setSavingAddress(true);
     try {
       const coordinates = await geocodeAddress(newAddr);
-      const created = await customerApi.addSavedAddress(user.customerUniqueId, { ...newAddr, ...coordinates });
+      const created = await customerApi.addSavedAddress(user.customerUniqueId, {
+        ...newAddr,
+        ...coordinates,
+      });
       setAddresses([created, ...addresses]);
       handleSelectAddress(created);
       setShowAddModal(false);
+      setNewAddr({ label: 'HOME', addressLine1: '', addressLine2: '', city: '', state: '', postalCode: '' });
+      showToast('Address added cleanly!', 'success');
     } catch {
-      showToast('Could not find that address. Check the city and PIN code.', 'error');
+      showToast('Could not locate that address. Check city and PIN code.', 'error');
     } finally {
       setSavingAddress(false);
     }
@@ -81,7 +174,7 @@ export default function SelectAddressPage() {
       country: address.country || 'India',
       latitude: address.latitude,
       longitude: address.longitude,
-      isDefault: address.isDefault
+      isDefault: address.isDefault,
     });
   };
 
@@ -91,8 +184,14 @@ export default function SelectAddressPage() {
     setSavingAddress(true);
     try {
       const coordinates = await geocodeAddress(newAddr);
-      const updated = await customerApi.updateSavedAddress(user.customerUniqueId, editingAddress.uniqueId, { ...newAddr, ...coordinates });
-      setAddresses((current) => current.map((address) => address.id === editingAddress.id ? updated : address));
+      const updated = await customerApi.updateSavedAddress(
+        user.customerUniqueId,
+        editingAddress.uniqueId,
+        { ...newAddr, ...coordinates }
+      );
+      setAddresses((current) =>
+        current.map((address) => (address.id === editingAddress.id ? updated : address))
+      );
       if (bookingDraft.address?.id === editingAddress.id) {
         updateDraft({ address: updated, bookingUniqueId: undefined, provider: null });
       }
@@ -105,277 +204,336 @@ export default function SelectAddressPage() {
     }
   };
 
-  const useCurrentLocation = async () => {
-    setLocatingAddress(true);
-    try {
-      const coords = await getCurrentCoordinates();
-      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
-      setNewAddr((current) => ({ ...current, ...detectedAddress, latitude: coords.latitude, longitude: coords.longitude }));
-      showToast('Current location loaded. Review the address before saving.', 'success');
-    } catch {
-      showToast('Could not read your current location. Enter the address manually.', 'error');
-    } finally {
-      setLocatingAddress(false);
-    }
-  };
-
-  // Auto-resolve dynamic service pricing if service is set but charge is 0 or missing
-  useEffect(() => {
-    if (bookingDraft.service?.uniqueId && (!bookingDraft.serviceCharge || Number(bookingDraft.serviceCharge) <= 0 || !bookingDraft.pricingSelection)) {
-      serviceApi.getPricingConfig(bookingDraft.service.uniqueId)
-        .then(config => {
-          if (!config) return;
-          const initialOpts = [];
-          if (Array.isArray(config.optionGroups)) {
-            config.optionGroups.forEach(grp => {
-              if (Array.isArray(grp.options) && grp.options.length > 0 && grp.isRequired) {
-                initialOpts.push({ groupId: grp.id, optionIds: [grp.options[0].id] });
-              }
-            });
-          }
-          const defaultPkgId = Array.isArray(config.packages) && config.packages.length > 0 ? config.packages[0].id : null;
-          const payload = {
-            serviceUniqueId: bookingDraft.service.uniqueId,
-            packageId: defaultPkgId,
-            selectedOptions: initialOpts,
-            quantities: []
-          };
-          return serviceApi.calculatePrice(payload).then(calc => {
-            const subtotal = calc?.subtotal != null && Number(calc.subtotal) > 0
-              ? Number(calc.subtotal)
-              : (Number(bookingDraft.service.startingPrice) > 0 ? Number(bookingDraft.service.startingPrice) : 300);
-            updateDraft({
-              serviceCharge: subtotal,
-              pricingSelection: payload,
-              priceBreakdown: calc?.breakdown || []
-            });
-          });
-        })
-        .catch(err => console.warn('Could not auto-calculate pricing in SelectAddressPage:', err));
-    }
-  }, [bookingDraft.service?.uniqueId]);
-
   const timeSlots = [
     '09:00 AM - 10:00 AM',
     '10:30 AM - 11:30 AM',
     '01:00 PM - 02:00 PM',
     '03:30 PM - 04:30 PM',
-    '05:00 PM - 06:00 PM'
+    '05:00 PM - 06:00 PM',
   ];
 
   const handleContinue = () => {
-    const chosenAddr = addresses.find(a => a.id === selectedAddrId) || addresses[0];
+    const chosenAddr = addresses.find((a) => a.id === selectedAddrId) || addresses[0];
     if (!chosenAddr) {
-      showToast('Please add or select a service address.', 'error');
+      showToast('Please select or add a service address.', 'error');
       return;
     }
-    const appointmentChanged = bookingDraft.address?.id !== chosenAddr?.id
-      || bookingDraft.bookingDate !== date
-      || bookingDraft.bookingTime !== timeSlot;
+    const appointmentChanged =
+      bookingDraft.address?.id !== chosenAddr?.id ||
+      bookingDraft.bookingDate !== date ||
+      bookingDraft.bookingTime !== timeSlot;
     updateDraft({
       address: chosenAddr,
       bookingDate: date,
       bookingTime: timeSlot,
-      ...(appointmentChanged ? { bookingUniqueId: undefined, provider: null } : {})
+      ...(appointmentChanged ? { bookingUniqueId: undefined, provider: null } : {}),
     });
     navigate('/customer/provider-selection');
   };
 
+  const getAddressIcon = (label) => {
+    const l = String(label || '').toUpperCase();
+    if (l === 'OFFICE') return Briefcase;
+    if (l === 'OTHER') return Building;
+    return Home;
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <Header />
 
-      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-6">
+      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-6 animate-fadeIn">
         <BookingStepper currentStep={2} />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+          {/* Left Selection Column */}
           <div className="lg:col-span-8 space-y-6">
-            
-            {/* Address Selection Card */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+            {/* Address Selector */}
+            <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/90 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
-                  <h2 className="text-xl font-extrabold text-slate-900">Select Service Address</h2>
-                  <p className="text-xs text-slate-500">Where do you need the technician to arrive?</p>
+                  <h1 className="text-lg sm:text-xl font-extrabold text-[#0F172A]">Select Service Address</h1>
+                  <p className="text-xs text-[#64748B]">Choose where your verified specialist should arrive</p>
                 </div>
                 <button
-                  onClick={() => setShowAddModal(true)}
-                  className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5"
+                  type="button"
+                  onClick={() => {
+                    setEditingAddress(null);
+                    setNewAddr({
+                      label: 'HOME',
+                      addressLine1: '',
+                      addressLine2: '',
+                      city: '',
+                      state: '',
+                      postalCode: '',
+                    });
+                    setShowAddModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition"
                 >
                   <Plus className="w-4 h-4" /> Add New Address
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {addresses.map((addr) => {
-                  const isSelected = selectedAddrId === addr.id;
-                  return (
-                    <div
-                      key={addr.id}
-                      onClick={() => handleSelectAddress(addr)}
-                      className={`p-5 rounded-2xl border transition-all cursor-pointer space-y-3 ${
-                        isSelected
-                          ? 'border-emerald-600 ring-2 ring-emerald-600/20 bg-emerald-50/20 shadow-xs'
-                          : 'border-slate-200/80 hover:border-emerald-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-2 font-bold text-xs text-slate-900 uppercase">
-                          {addr.type === 'HOME' && <Home className="w-4 h-4 text-emerald-600" />}
-                          {addr.type === 'WORK' && <Briefcase className="w-4 h-4 text-emerald-600" />}
-                          {addr.type === 'OTHER' && <Building className="w-4 h-4 text-emerald-600" />}
-                          {addr.label}
-                        </span>
-                        <span className="flex items-center gap-2">
-                          {isSelected && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
-                          <button type="button" onClick={(event) => startEditingAddress(event, addr)} aria-label={`Edit ${addr.label} address`} className="rounded-lg p-1.5 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"><Pencil className="h-4 w-4"/></button>
-                        </span>
+              {addresses.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-[#F8FAFC] border border-dashed border-slate-300 text-center space-y-3">
+                  <MapPin className="w-8 h-8 text-[#2563EB] mx-auto" />
+                  <p className="text-sm font-bold text-[#0F172A]">No saved addresses yet</p>
+                  <p className="text-xs text-[#64748B]">Add your home or workplace address to find nearby pros.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {addresses.map((addr) => {
+                    const isSelected = selectedAddrId === addr.id;
+                    const Icon = getAddressIcon(addr.label);
+                    return (
+                      <div
+                        key={addr.id}
+                        onClick={() => handleSelectAddress(addr)}
+                        className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between gap-3 ${
+                          isSelected
+                            ? 'border-[#2563EB] bg-blue-50/40 ring-2 ring-[#2563EB]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                                isSelected ? 'bg-[#2563EB] text-white' : 'bg-[#F8FAFC] text-[#14213D]'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </span>
+                            <span className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+                              {addr.label || 'HOME'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => startEditingAddress(e, addr)}
+                            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-blue-50 transition"
+                            aria-label="Edit address"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="text-xs text-[#64748B] space-y-0.5">
+                          <p className="font-semibold text-[#0F172A]">{addr.addressLine1}</p>
+                          {addr.addressLine2 && <p>{addr.addressLine2}</p>}
+                          <p>
+                            {addr.city}, {addr.state} – {addr.postalCode}
+                          </p>
+                        </div>
+
+                        {isSelected && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2563EB] pt-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Selected Service Location
+                          </div>
+                        )}
                       </div>
-                      <p className="text-xs text-slate-600 leading-relaxed font-medium">
-                        {addr.addressLine1}, {addr.addressLine2}, {addr.city} - {addr.postalCode}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {/* Date & Time Slot Picker */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
+            {/* Date & Time Slot */}
+            <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/90 shadow-xs space-y-5">
               <div className="border-b border-slate-100 pb-4">
-                <h2 className="text-xl font-extrabold text-slate-900">Select Date & Time</h2>
-                <p className="text-xs text-slate-500">Pick your preferred arrival schedule</p>
+                <h2 className="text-lg font-extrabold text-[#0F172A] flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-[#2563EB]" /> Schedule Date & Arrival Slot
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">Pick your preferred visit window</p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-2">Service Date</label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      min={new Date().toISOString().split('T')[0]}
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-600 focus:outline-none"
-                    />
-                  </div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#0F172A] mb-1.5">
+                    Service Date
+                  </label>
+                  <input
+                    type="date"
+                    min={new Date().toISOString().split('T')[0]}
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full p-3 rounded-xl border border-slate-200 bg-[#F8FAFC] text-sm font-semibold text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-2">Available Time Slot</label>
-                  <div className="relative">
-                    <Clock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <select
-                      value={timeSlot}
-                      onChange={(e) => setTimeSlot(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-indigo-600 focus:outline-none"
-                    >
-                      {timeSlots.map((slot, idx) => (
-                        <option key={idx} value={slot}>{slot}</option>
-                      ))}
-                    </select>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#0F172A] mb-1.5">
+                    Preferred Slot
+                  </label>
+                  <div className="grid grid-cols-1 gap-2">
+                    {timeSlots.map((slot) => {
+                      const active = timeSlot === slot;
+                      return (
+                        <button
+                          type="button"
+                          key={slot}
+                          onClick={() => setTimeSlot(slot)}
+                          className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition ${
+                            active
+                              ? 'border-[#2563EB] bg-blue-50/70 text-[#14213D] ring-1 ring-[#2563EB]'
+                              : 'border-slate-200 bg-[#F8FAFC] text-[#64748B] hover:border-slate-300'
+                          }`}
+                        >
+                          <Clock className={`w-3.5 h-3.5 ${active ? 'text-[#2563EB]' : 'text-[#64748B]'}`} />
+                          <span>{slot}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
             </div>
-
           </div>
 
-          {/* Sidebar Summary Card */}
-          <div className="lg:col-span-4 sticky top-24 space-y-6">
-            <PriceBreakdown
-              serviceCharge={bookingDraft.serviceCharge}
-              distanceKm={bookingDraft.distanceKm}
-              distanceCharge={bookingDraft.distanceCharge}
-              totalPrice={bookingDraft.totalPrice}
-            />
+          {/* Right Summary Sidebar */}
+          <div className="lg:col-span-4 space-y-5">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-5 sticky top-24">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] block">
+                  Booking Draft
+                </span>
+                <h3 className="text-base font-extrabold text-[#0F172A] mt-0.5">
+                  {bookingDraft.service?.name || 'Home Service'}
+                </h3>
+                <p className="text-xs text-[#64748B] mt-1">
+                  {date} • {timeSlot}
+                </p>
+              </div>
 
-            <button
-              onClick={handleContinue}
-              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/30 transition flex items-center justify-center gap-2"
-            >
-              Continue to Choose Provider <ChevronRight className="w-4 h-4" />
-            </button>
+              <PriceBreakdown
+                serviceCharge={bookingDraft.serviceCharge ?? bookingDraft.service?.startingPrice ?? 0}
+                distanceKm={bookingDraft.distanceKm ?? 0}
+                distanceCharge={bookingDraft.distanceCharge ?? 0}
+                totalPrice={
+                  Number(bookingDraft.serviceCharge ?? bookingDraft.service?.startingPrice ?? 0) +
+                  Number(bookingDraft.distanceCharge ?? 0)
+                }
+              />
+
+              <button
+                type="button"
+                onClick={handleContinue}
+                className="w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm rounded-xl shadow-md shadow-[#2563EB]/20 transition active:scale-[0.98] flex items-center justify-center gap-2"
+              >
+                Find Nearby Providers <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-
         </div>
       </main>
 
-      {/* Add New Address Modal */}
-      {(showAddModal || editingAddress) && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-6 shadow-2xl">
-            <div className="flex items-center justify-between"><h3 className="text-lg font-bold text-slate-900">{editingAddress ? 'Edit Service Address' : 'Add New Service Address'}</h3><button type="button" onClick={() => { setShowAddModal(false); setEditingAddress(null); }} aria-label="Close address editor" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-5 w-5"/></button></div>
-            <form onSubmit={editingAddress ? handleUpdateAddress : handleAddNewAddress} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 uppercase mb-1">Address type</label>
-                <select required value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"><option value="HOME">Home</option><option value="OFFICE">Office</option><option value="OTHER">Other</option></select>
-              </div>
-              <button type="button" onClick={useCurrentLocation} disabled={locatingAddress} className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 font-bold text-indigo-700 disabled:opacity-60"><MapPin className="h-4 w-4"/>{locatingAddress ? 'Finding location…' : 'Use my current location'}</button>
-              <div>
-                <label className="block font-bold text-slate-700 uppercase mb-1">Address Line 1</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Flat No, Apartment Name"
-                  value={newAddr.addressLine1}
-                  onChange={(e) => setNewAddr({ ...newAddr, addressLine1: e.target.value })}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 uppercase mb-1">Address Line 2 / Landmark</label>
-                <input
-                  type="text"
-                  placeholder="Street name, Landmark"
-                  value={newAddr.addressLine2}
-                  onChange={(e) => setNewAddr({ ...newAddr, addressLine2: e.target.value })}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 uppercase mb-1">City</label>
-                  <input
-                    type="text"
-                    value={newAddr.city}
-                    onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 uppercase mb-1">Postal Code</label>
-                  <input
-                    type="text"
-                    value={newAddr.postalCode}
-                    onChange={(e) => setNewAddr({ ...newAddr, postalCode: e.target.value })}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 uppercase mb-1">State</label>
-                <input type="text" value={newAddr.state || ''} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs" />
-              </div>
-
-              <div className="flex gap-3 pt-2">
+      {/* Add / Edit Address Modal */}
+      <Modal
+        open={showAddModal || Boolean(editingAddress)}
+        onClose={() => {
+          setShowAddModal(false);
+          setEditingAddress(null);
+        }}
+        title={editingAddress ? 'Edit Service Address' : 'Add New Service Address'}
+        subtitle="Provide complete location details for accurate proximity matching"
+      >
+        <form onSubmit={editingAddress ? handleUpdateAddress : handleAddNewAddress} className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex gap-2">
+              {['HOME', 'OFFICE', 'OTHER'].map((lbl) => (
                 <button
                   type="button"
-                  onClick={() => { setShowAddModal(false); setEditingAddress(null); }}
-                  className="flex-1 py-3 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold"
+                  key={lbl}
+                  onClick={() => setNewAddr({ ...newAddr, label: lbl })}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    newAddr.label === lbl
+                      ? 'bg-[#14213D] text-white border-[#14213D]'
+                      : 'bg-[#F8FAFC] text-[#64748B] border-slate-200'
+                  }`}
                 >
-                  Cancel
+                  {lbl}
                 </button>
-                <button type="submit" disabled={savingAddress} className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-md disabled:opacity-60">
-                  {editingAddress ? <><Save className="mr-1 inline h-4 w-4"/>{savingAddress ? 'Saving…' : 'Save Changes'}</> : 'Save Address'}
-                </button>
-              </div>
-            </form>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={loadCurrentLocation}
+              disabled={locatingAddress}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-[#2563EB] text-xs font-bold hover:bg-blue-100 transition disabled:opacity-50"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              {locatingAddress ? 'Locating...' : 'Detect GPS'}
+            </button>
           </div>
-        </div>
-      )}
+
+          <input
+            type="text"
+            required
+            placeholder="Street / House No. / Building *"
+            value={newAddr.addressLine1}
+            onChange={(e) => setNewAddr({ ...newAddr, addressLine1: e.target.value })}
+            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          />
+
+          <input
+            type="text"
+            placeholder="Area / Landmark"
+            value={newAddr.addressLine2}
+            onChange={(e) => setNewAddr({ ...newAddr, addressLine2: e.target.value })}
+            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          />
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              required
+              placeholder="City *"
+              value={newAddr.city}
+              onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="State *"
+              value={newAddr.state}
+              onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="PIN *"
+              value={newAddr.postalCode}
+              onChange={(e) => setNewAddr({ ...newAddr, postalCode: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddModal(false);
+                setEditingAddress(null);
+              }}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-[#64748B]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingAddress}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {savingAddress ? 'Saving...' : editingAddress ? 'Update Address' : 'Save Address'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Footer />
     </div>

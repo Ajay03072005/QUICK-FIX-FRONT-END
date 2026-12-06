@@ -1,81 +1,109 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Wrench, ShieldCheck, Mail, Phone, MapPin, Heart, ArrowUpRight } from 'lucide-react';
+import { Wrench, ShieldCheck, MapPin, Phone, Mail } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 export default function Footer() {
   const { userRole } = useAuth();
+
   return (
-    <footer className="bg-[#14213d] text-white border-t border-slate-800 pt-16 pb-12 font-sans">
-      <div className="container mx-auto px-4 lg:px-8 space-y-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10">
-          
-          {/* Brand Info */}
-          <div className="lg:col-span-2 space-y-5">
-            <Link to="/" className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/30">
-                <Wrench className="w-5 h-5 text-amber-400" />
+    <footer className="bg-[#14213D] text-slate-300 border-t border-slate-800/70">
+      <div className="container mx-auto px-4 lg:px-8 py-12">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b border-white/10">
+          {/* Brand Column */}
+          <div className="space-y-4">
+            <Link to="/" className="inline-flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-[#F59E0B]">
+                <Wrench className="w-5 h-5" />
               </div>
-              <span className="text-2xl font-black tracking-tight text-white">
-                QUIX<span className="text-blue-400"> FIX</span>
-              </span>
+              <div>
+                <span className="text-lg font-extrabold text-white tracking-tight font-display">
+                  Quick<span className="text-[#60A5FA]">-Fix</span>
+                </span>
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Home Service Marketplace
+                </span>
+              </div>
             </Link>
-            <p className="text-slate-300 text-sm leading-relaxed max-w-sm">
-              Reliable Services. Right at Your Doorstep. India's trusted on-demand home & professional service marketplace with transparent pricing and verified technicians.
+            <p className="text-xs leading-relaxed text-slate-400 max-w-xs">
+              Connecting households with background-verified technicians through transparent pricing and real-time arrival tracking.
             </p>
-            <div className="flex items-center gap-3 text-xs text-slate-300">
-              <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>100% Verified Professionals & Safe Doorstep Guarantee</span>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300 bg-[#16A34A]/15 border border-[#16A34A]/30 px-3 py-1.5 rounded-full">
+              <ShieldCheck className="w-3.5 h-3.5" /> 30-Day Service Workmanship Guarantee
             </div>
           </div>
 
-          {/* Customer Links */}
-          <div className="space-y-4">
-            <h4 className="text-xs font-bold text-amber-400 uppercase tracking-widest">For Customers</h4>
-            <ul className="space-y-2.5 text-xs text-slate-300">
-              <li><Link to="/services" className="hover:text-white transition">All Home Services</Link></li>
-              <li><Link to="/find-nearby" className="hover:text-white transition">Find Nearby Providers</Link></li>
-              <li><Link to="/customer/bookings" className="hover:text-white transition">My Bookings</Link></li>
-              <li><Link to="/#how-it-works" className="hover:text-white transition">How It Works</Link></li>
-              <li><Link to="/#why-choose-us" className="hover:text-white transition">Why QUIX FIX</Link></li>
-            </ul>
-          </div>
-
-          {/* Provider Links */}
-          <div className="space-y-4">
-            <h4 className="text-xs font-bold text-amber-400 uppercase tracking-widest">For Providers</h4>
-            <ul className="space-y-2.5 text-xs text-slate-300">
-              <li><Link to="/provider/register" className="hover:text-white transition font-bold flex items-center gap-1">Become a Partner <ArrowUpRight className="w-3.5 h-3.5 text-blue-400" /></Link></li>
-              <li><Link to="/provider/login" className="hover:text-white transition">Provider Portal Login</Link></li>
-              <li><Link to="/provider/availability" className="hover:text-white transition">Manage Availability</Link></li>
-              <li><Link to="/provider/dashboard" className="hover:text-white transition">Live Job Dispatch</Link></li>
-            </ul>
-          </div>
-
-          {/* Contact & Support */}
-          <div className="space-y-4">
-            <h4 className="text-xs font-bold text-amber-400 uppercase tracking-widest">Support & Legal</h4>
-            <ul className="space-y-2.5 text-xs text-slate-300">
-              <li className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-blue-400" /> +91 98765 43210</li>
-              <li className="flex items-center gap-2"><Mail className="w-3.5 h-3.5 text-blue-400" /> support@quixfix.local</li>
-              <li className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-blue-400" /> Coimbatore, Tamil Nadu</li>
-              <li className="pt-2 flex items-center justify-between">
-                <Link to="/support" className="hover:text-white transition">Customer Support Desk</Link>
-                {userRole === 'ADMIN' && (
-                  <Link to="/admin" className="text-cyan-400 font-bold hover:underline">Admin Console</Link>
-                )}
+          {/* Customers */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-4">For Customers</h4>
+            <ul className="space-y-2.5 text-xs text-slate-300/90">
+              <li>
+                <Link to="/services" className="hover:text-white transition">Browse Service Catalogue</Link>
+              </li>
+              <li>
+                <Link to="/find-nearby" className="hover:text-white transition">Find Technicians Nearby</Link>
+              </li>
+              <li>
+                <Link to="/customer/bookings" className="hover:text-white transition">Track Active Bookings</Link>
+              </li>
+              <li>
+                <Link to="/customer/addresses" className="hover:text-white transition">Manage Saved Addresses</Link>
               </li>
             </ul>
           </div>
 
+          {/* Providers & Ops */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-4">For Service Partners</h4>
+            <ul className="space-y-2.5 text-xs text-slate-300/90">
+              <li>
+                <Link to="/provider/register" className="hover:text-white transition">Join as a Technician</Link>
+              </li>
+              <li>
+                <Link to="/provider/login" className="hover:text-white transition">Partner Portal Login</Link>
+              </li>
+              <li>
+                <Link to="/provider/services/discover" className="hover:text-white transition">Service Onboarding Guidance</Link>
+              </li>
+              {(userRole === 'SUPPORT' || userRole === 'ADMIN') && (
+                <li>
+                  <Link to="/support" className="text-[#F59E0B] hover:underline transition">Support Resolution Desk</Link>
+                </li>
+              )}
+              {userRole === 'ADMIN' && (
+                <li>
+                  <Link to="/admin" className="text-[#60A5FA] hover:underline transition">Admin Console</Link>
+                </li>
+              )}
+            </ul>
+          </div>
+
+          {/* Contact */}
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-4">Platform Support</h4>
+            <ul className="space-y-2.5 text-xs text-slate-300/90">
+              <li className="flex items-center gap-2">
+                <MapPin className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                <span>Coimbatore • Chennai • Bangalore</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <Mail className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
+                <span>support@quickfix.local</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>+91 800-100-4400 (24/7 Desk)</span>
+              </li>
+            </ul>
+          </div>
         </div>
 
-        <div className="pt-8 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
-          <p>© {new Date().getFullYear()} QUIX FIX Technologies Pvt. Ltd. All rights reserved.</p>
-          <div className="flex items-center gap-6">
-            <span className="hover:text-white transition cursor-pointer">Privacy Policy</span>
-            <span className="hover:text-white transition cursor-pointer">Terms & Conditions</span>
-            <span className="hover:text-white transition cursor-pointer">Trust & Safety</span>
+        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-400">
+          <p>© {new Date().getFullYear()} Quick-Fix Marketplace Technologies. All rights reserved.</p>
+          <div className="flex items-center gap-4">
+            <Link to="/services" className="hover:text-white transition">Pricing Transparency</Link>
+            <Link to="/find-nearby" className="hover:text-white transition">Live Coverage</Link>
+            <Link to="/forgot-password" className="hover:text-white transition">Account Recovery</Link>
           </div>
         </div>
       </div>

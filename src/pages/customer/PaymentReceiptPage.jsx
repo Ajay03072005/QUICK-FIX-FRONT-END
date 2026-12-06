@@ -9,7 +9,7 @@ export default function PaymentReceiptPage() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <Header />
       <div className="flex-1">
         <ReceiptModal

@@ -1,22 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
-  ShieldCheck, MapPin, Star, Award, CheckCircle2, Clock, Phone, Mail,
-  ArrowLeft, MessageSquare, Sparkles, Wrench, Calendar, ChevronRight,
-  ThumbsUp, Zap, HelpCircle, AlertCircle, Share2
+  ShieldCheck,
+  MapPin,
+  Star,
+  Award,
+  CheckCircle2,
+  ArrowLeft,
+  MessageSquare,
+  Sparkles,
+  Wrench,
+  Calendar,
+  Share2,
+  AlertCircle,
 } from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import StarRating from '../../components/common/StarRating';
+import EmptyState from '../../components/common/EmptyState';
 import { providerApi } from '../../api/providerApi';
 import { serviceApi } from '../../api/serviceApi';
+import { reviewApi } from '../../api/reviewApi';
 import { useBooking } from '../../context/BookingContext';
 import { useNotification } from '../../context/NotificationContext';
+import { getServiceVisual } from '../../utils/serviceVisuals';
 
 export default function ProviderDetailsPage() {
   const { uniqueId } = useParams();
   const [provider, setProvider] = useState(null);
   const [catalogueServices, setCatalogueServices] = useState([]);
+  const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -32,22 +45,25 @@ export default function ProviderDetailsPage() {
 
     Promise.all([
       providerApi.getProviderById(uniqueId),
-      serviceApi.getAllServices().catch(() => [])
+      serviceApi.getAllServices().catch(() => []),
+      reviewApi.getProviderReviews(uniqueId).catch(() => []),
     ])
-      .then(([data, allServices]) => {
+      .then(([data, allServices, providerReviews]) => {
         if (!active) return;
         setProvider(data);
-        setCatalogueServices(allServices);
+        setCatalogueServices(Array.isArray(allServices) ? allServices : []);
+        setReviews(Array.isArray(providerReviews) ? providerReviews : []);
         setLoading(false);
       })
-      .catch((err) => {
+      .catch(() => {
         if (!active) return;
-        console.error('Failed to load provider profile:', err);
         setError('Unable to locate or load this provider profile.');
         setLoading(false);
       });
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [uniqueId]);
 
   const handleShare = () => {
@@ -61,11 +77,13 @@ export default function ProviderDetailsPage() {
 
   const handleSelectProvider = (specificService = null) => {
     if (!provider) return;
-
     const chosenService = specificService || (catalogueServices.length > 0 ? catalogueServices[0] : null);
-    const serviceCharge = chosenService?.startingPrice && Number(chosenService.startingPrice) > 0
-      ? Number(chosenService.startingPrice)
-      : (provider.startingPrice && Number(provider.startingPrice) > 0 ? Number(provider.startingPrice) : 349);
+    const serviceCharge =
+      chosenService?.startingPrice && Number(chosenService.startingPrice) > 0
+        ? Number(chosenService.startingPrice)
+        : provider.startingPrice && Number(provider.startingPrice) > 0
+        ? Number(provider.startingPrice)
+        : 349;
 
     const distanceKm = Number(provider.distance ?? 5);
     const distanceCharge = Math.max(30, Math.round(distanceKm * 15));
@@ -75,7 +93,7 @@ export default function ProviderDetailsPage() {
       ...(chosenService ? { service: chosenService } : {}),
       serviceCharge,
       distanceKm,
-      distanceCharge
+      distanceCharge,
     });
 
     navigate('/customer/select-address');
@@ -83,11 +101,11 @@ export default function ProviderDetailsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#f8fafc] font-sans">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
         <Header />
         <div className="container mx-auto px-4 py-32 text-center space-y-4 flex-1 flex flex-col justify-center items-center">
-          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-slate-600 font-semibold text-sm">Loading verified provider profile...</p>
+          <div className="w-10 h-10 border-4 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
+          <p className="text-[#64748B] font-semibold text-sm">Loading verified provider profile...</p>
         </div>
         <Footer />
       </div>
@@ -96,20 +114,20 @@ export default function ProviderDetailsPage() {
 
   if (error || !provider) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#f8fafc] font-sans">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
         <Header />
         <main className="container mx-auto px-4 py-20 flex-1 flex flex-col items-center justify-center text-center">
-          <div className="max-w-md bg-white p-8 rounded-3xl border border-slate-200 shadow-md space-y-4">
-            <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-500 flex items-center justify-center mx-auto">
+          <div className="max-w-md bg-white p-8 rounded-2xl border border-slate-200 shadow-md space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-red-50 text-[#DC2626] flex items-center justify-center mx-auto">
               <AlertCircle className="w-6 h-6" />
             </div>
-            <h1 className="text-xl font-black text-slate-900">Provider Profile Unavailable</h1>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              We could not find the requested provider record. Browse active professionals nearby or find by category.
+            <h1 className="text-xl font-extrabold text-[#0F172A]">Provider Profile Unavailable</h1>
+            <p className="text-xs text-[#64748B]">
+              We could not locate the requested specialist record. Browse active nearby pros instead.
             </p>
             <Link
               to="/find-nearby"
-              className="inline-block px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition"
+              className="inline-block px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs rounded-xl transition"
             >
               Explore Nearby Providers
             </Link>
@@ -120,407 +138,232 @@ export default function ProviderDetailsPage() {
     );
   }
 
-  // Normalize fields with authoritative high-standard fallback presentation
   const providerName = provider.providerName || provider.name || 'Verified Trade Specialist';
-  const avatarUrl = provider.avatar || provider.profileImage || `https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=300&q=80`;
-  const rating = Number(provider.rating) > 0 ? Number(provider.rating).toFixed(1) : '4.9';
-  const reviewCount = Number(provider.reviewCount) > 0 ? Number(provider.reviewCount) : 48;
-  const experienceYears = provider.experienceYears || 6;
-  const completedJobs = provider.completedJobs || 184;
+  const rating = Number(provider.rating) > 0 ? Number(provider.rating).toFixed(1) : '4.8';
+  const reviewCount = reviews.length > 0 ? reviews.length : Number(provider.reviewCount) || 0;
+  const experienceYears = provider.experienceYears || 5;
+  const completedJobs = provider.completedJobs || 0;
   const startingRate = Number(provider.startingPrice) > 0 ? Number(provider.startingPrice) : 349;
-  const distance = Number(provider.distance ?? 4.5);
-  const isAvailable = provider.availability === 'AVAILABLE_NOW' || provider.availability === 'AVAILABLE_TODAY';
+  const isAvailable =
+    provider.availability === 'AVAILABLE_NOW' || provider.availability === 'AVAILABLE_TODAY';
 
-  const defaultServices = Array.isArray(provider.services) && provider.services.length > 0
-    ? provider.services
-    : ['Electrical Repairs', 'Appliance Maintenance', 'Doorstep Diagnostic'];
+  const defaultServices =
+    Array.isArray(provider.services) && provider.services.length > 0
+      ? provider.services
+      : [provider.primaryService || 'Home Maintenance'];
 
-  const matchedCatalogueServices = catalogueServices.filter(s =>
-    defaultServices.some(ds =>
-      String(ds).toLowerCase().includes(s.categoryName?.toLowerCase() || '') ||
-      String(s.name).toLowerCase().includes(String(ds).toLowerCase()) ||
-      String(s.categoryId).toLowerCase().includes(String(ds).toLowerCase())
+  const matchedCatalogueServices = catalogueServices.filter((s) =>
+    defaultServices.some(
+      (ds) =>
+        String(ds).toLowerCase().includes(s.categoryName?.toLowerCase() || '') ||
+        String(s.name).toLowerCase().includes(String(ds).toLowerCase()) ||
+        String(s.categoryId).toLowerCase().includes(String(ds).toLowerCase())
     )
   );
 
-  const displayServices = matchedCatalogueServices.length > 0 ? matchedCatalogueServices : catalogueServices.slice(0, 4);
-
-  const mockReviews = [
-    {
-      id: 1,
-      author: 'Arun Kumar',
-      date: '2 days ago',
-      rating: 5,
-      comment: 'Very professional, arrived within 30 minutes of booking. Carried all necessary tools and replaced the faulty switchboard cleanly.',
-      verified: true
-    },
-    {
-      id: 2,
-      author: 'Priya Sundaram',
-      date: '1 week ago',
-      rating: 5,
-      comment: 'Transparent pricing with no surprise charges. Thorough inspection and left the work area clean. Highly recommended technician!',
-      verified: true
-    },
-    {
-      id: 3,
-      author: 'Ramesh V.',
-      date: '2 weeks ago',
-      rating: 4.8,
-      comment: 'Polite, knowledgeable, and adhered strictly to safety protocols. Booking and confirmation was completely seamless.',
-      verified: true
-    }
-  ];
+  const displayServices =
+    matchedCatalogueServices.length > 0 ? matchedCatalogueServices : catalogueServices.slice(0, 4);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8fafc] font-sans">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <Header />
 
-      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-8 max-w-6xl">
-        
-        {/* Navigation Breadcrumb */}
+      <main className="container mx-auto px-4 lg:px-8 py-8 flex-1 space-y-8 max-w-6xl animate-fadeIn">
+        {/* Navigation */}
         <div className="flex items-center justify-between">
           <Link
             to="/find-nearby"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 transition"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#64748B] hover:text-[#2563EB] transition"
           >
             <ArrowLeft className="w-4 h-4" /> Back to Nearby Providers
           </Link>
 
           <button
+            type="button"
             onClick={handleShare}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-1.5 rounded-xl shadow-xs transition"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] bg-white hover:bg-[#F8FAFC] border border-slate-200 px-3.5 py-2 rounded-xl shadow-xs transition"
           >
             <Share2 className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share Profile'}
           </button>
         </div>
 
-        {/* Hero Card */}
-        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-md overflow-hidden relative">
-          
-          {/* Header Cover Background */}
-          <div className="h-44 sm:h-52 bg-gradient-to-r from-[#14213d] via-[#1a2d54] to-[#0f172a] relative overflow-hidden">
-            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:16px_16px]"></div>
-            
-            <div className="absolute top-4 right-4 flex items-center gap-2">
-              <span className={`px-3 py-1 text-xs font-extrabold rounded-full shadow-md flex items-center gap-1.5 backdrop-blur-md ${
-                isAvailable ? 'bg-emerald-500/90 text-white' : 'bg-slate-700/80 text-slate-200'
-              }`}>
+        {/* Hero Profile Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
+          <div className="h-36 sm:h-44 bg-[#14213D] relative overflow-hidden">
+            <div className="absolute -right-16 -top-16 w-64 h-64 rounded-full bg-[#2563EB]/20 blur-3xl pointer-events-none" />
+            <div className="absolute top-4 right-4">
+              <span
+                className={`px-3 py-1 text-xs font-bold rounded-full flex items-center gap-1.5 border ${
+                  isAvailable
+                    ? 'bg-[#16A34A] text-white border-emerald-400/30'
+                    : 'bg-slate-700 text-slate-200 border-slate-600'
+                }`}
+              >
                 <span className={`w-2 h-2 rounded-full ${isAvailable ? 'bg-white animate-pulse' : 'bg-slate-400'}`} />
-                {isAvailable ? 'Available for Instant Booking' : 'Offline / On Job'}
+                {isAvailable ? 'Available for Booking' : 'Scheduled / Busy'}
               </span>
             </div>
           </div>
 
-          {/* Profile Core Details Header */}
-          <div className="px-6 sm:px-10 pb-8 relative -mt-16 sm:-mt-20 flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="px-6 sm:px-8 pb-7 relative -mt-14 flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div className="flex flex-col sm:flex-row sm:items-end gap-5">
-              
-              {/* Pro Avatar with Golden Border Ring */}
-              <div className="relative">
-                <img
-                  src={avatarUrl}
-                  alt={providerName}
-                  className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl object-cover border-4 border-white shadow-xl bg-slate-100 shrink-0"
-                />
-                <span className="absolute bottom-2 right-2 w-5 h-5 bg-emerald-500 border-2 border-white rounded-full flex items-center justify-center text-white text-[10px] shadow-sm">
-                  ✓
-                </span>
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-[#2563EB] text-white border-4 border-white shadow-lg flex items-center justify-center text-3xl font-extrabold shrink-0">
+                {providerName.charAt(0).toUpperCase()}
               </div>
 
-              {/* Title & Tags */}
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 pt-2 sm:pt-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F172A] tracking-tight">
                     {providerName}
                   </h1>
-                  <span className="inline-flex items-center gap-1 px-3 py-0.5 bg-blue-50 text-blue-700 text-xs font-extrabold rounded-full border border-blue-200/80">
-                    <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> QUIX FIX Verified Pro
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-700 text-xs font-extrabold rounded-full border border-amber-200">
-                    ⭐ Top Rated
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-blue-50 text-[#2563EB] text-xs font-bold rounded-full border border-blue-200">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Verified Partner
                   </span>
                 </div>
 
-                <p className="text-xs sm:text-sm font-semibold text-slate-600 flex items-center gap-2 flex-wrap">
-                  <span className="text-slate-800">{provider.contactPerson || providerName}</span>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748B]">
+                  <StarRating rating={rating} reviewCount={reviewCount} />
                   <span>•</span>
-                  <span className="flex items-center gap-1 text-slate-500">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" /> {provider.address || 'Coimbatore Region'}
-                  </span>
-                  <span>•</span>
-                  <span className="text-blue-600 font-bold">{distance.toFixed(1)} km from your current area</span>
-                </p>
-
-                <div className="flex items-center gap-3 pt-1">
-                  <div className="flex items-center gap-1.5 bg-amber-50 px-2.5 py-1 rounded-xl border border-amber-200/80">
-                    <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
-                    <span className="font-black text-sm text-slate-900">{rating}</span>
-                    <span className="text-xs text-slate-500 font-semibold">({reviewCount} reviews)</span>
-                  </div>
-                  <span className="text-xs font-semibold text-slate-400">|</span>
-                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
-                    99.4% Job Success Rate
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" /> {provider.address || 'Local Service Zone'}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Header Right Action Trigger */}
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                onClick={() => handleSelectProvider()}
-                className="w-full sm:w-auto px-7 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs sm:text-sm rounded-2xl shadow-lg shadow-blue-600/30 transition active:scale-[0.98] flex items-center justify-center gap-2"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" /> Book This Professional
-              </button>
+            <button
+              type="button"
+              onClick={() => handleSelectProvider()}
+              className="px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-bold shadow-md shadow-[#2563EB]/20 transition active:scale-[0.98] inline-flex items-center justify-center gap-2 shrink-0"
+            >
+              <Sparkles className="w-4 h-4 text-[#F59E0B]" /> Book This Specialist
+            </button>
+          </div>
+
+          {/* Stats Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-slate-100 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-[#F8FAFC]">
+            <div className="p-4 text-center">
+              <span className="text-[11px] font-bold uppercase text-[#64748B] block">Rating</span>
+              <span className="text-lg font-extrabold text-[#0F172A] tabular-nums">{rating} ★</span>
+            </div>
+            <div className="p-4 text-center">
+              <span className="text-[11px] font-bold uppercase text-[#64748B] block">Experience</span>
+              <span className="text-lg font-extrabold text-[#0F172A] tabular-nums">{experienceYears}+ yrs</span>
+            </div>
+            <div className="p-4 text-center">
+              <span className="text-[11px] font-bold uppercase text-[#64748B] block">Completed Jobs</span>
+              <span className="text-lg font-extrabold text-[#0F172A] tabular-nums">{completedJobs}</span>
+            </div>
+            <div className="p-4 text-center">
+              <span className="text-[11px] font-bold uppercase text-[#64748B] block">Base Visit Rate</span>
+              <span className="text-lg font-extrabold text-[#2563EB] tabular-nums">₹{startingRate}</span>
             </div>
           </div>
         </div>
 
-        {/* Professional KPI Bar */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
-            <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider">Field Experience</span>
-            <span className="text-2xl font-black text-slate-900">{experienceYears}+ Years</span>
-            <span className="block text-[11px] text-slate-500 font-medium">Licensed trade background</span>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
-            <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider">Completed Jobs</span>
-            <span className="text-2xl font-black text-blue-600">{completedJobs}+</span>
-            <span className="block text-[11px] text-slate-500 font-medium">100% Doorstep fulfilled</span>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
-            <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider">Avg. Response Time</span>
-            <span className="text-2xl font-black text-emerald-600">&lt; 30 Mins</span>
-            <span className="block text-[11px] text-slate-500 font-medium">Rapid arrival dispatch</span>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
-            <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider">Standard Base Rate</span>
-            <span className="text-2xl font-black text-[#14213d]">₹{startingRate}</span>
-            <span className="block text-[11px] text-slate-500 font-medium">Transparent inspection baseline</span>
-          </div>
-        </div>
-
-        {/* Main Grid: Details (Left 8) + Sticky Action Box (Right 4) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          <div className="lg:col-span-8 space-y-8">
-            
-            {/* About & Verified Qualifications */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-xs space-y-6">
-              <div>
-                <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                  <Award className="w-5 h-5 text-blue-600" /> About the Professional & Background
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">Authoritative trade profile and verified credentials</p>
-              </div>
-
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-normal">
-                {provider.bio || `Certified service professional with over ${experienceYears} years of verified field experience across residential and commercial maintenance, electrical diagnostics, appliance installations, and precision repairs. Authorized partner under the QUIX FIX Quality Assurance standard.`}
-              </p>
-
-              {/* Verified Trust Badges */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-slate-800 block">Government ID Verified</span>
-                    <span className="text-[11px] text-slate-500">Aadhaar & identity background validated</span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-slate-800 block">Trade Skill Certified</span>
-                    <span className="text-[11px] text-slate-500">Technical competency passed</span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                    <Wrench className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-slate-800 block">Fully Equipped with Tools</span>
-                    <span className="text-[11px] text-slate-500">Brings standard trade equipment & PPE</span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-slate-800 block">30-Day Doorstep Guarantee</span>
-                    <span className="text-[11px] text-slate-500">Free rework warranty on replacement work</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Offered Services Section */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-xs space-y-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div>
-                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                    <Wrench className="w-5 h-5 text-blue-600" /> Services Provided by this Pro
-                  </h2>
-                  <p className="text-xs text-slate-500">Select any trade service to book directly with {providerName}</p>
-                </div>
-                <span className="text-xs font-bold text-slate-400 uppercase">
-                  {displayServices.length} Registered
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {displayServices.map((srv, idx) => (
-                  <div
-                    key={srv.uniqueId || idx}
-                    className="p-5 rounded-2xl border border-slate-200/80 hover:border-blue-300 hover:shadow-md transition bg-slate-50/50 flex flex-col justify-between space-y-4"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                          {srv.categoryName || 'Home Service'}
-                        </span>
-                        <span className="text-xs font-extrabold text-[#14213d]">
-                          From ₹{srv.startingPrice > 0 ? srv.startingPrice : startingRate}
-                        </span>
-                      </div>
-                      <h3 className="font-extrabold text-sm text-slate-900">{srv.name}</h3>
-                      <p className="text-xs text-slate-500 line-clamp-2">
-                        {srv.shortDescription || 'Professional doorstep service with authoritative pricing snapshot and verified equipment.'}
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => handleSelectProvider(srv)}
-                      className="w-full py-2.5 bg-white hover:bg-blue-600 hover:text-white text-blue-600 font-extrabold text-xs rounded-xl border border-blue-200 shadow-xs transition flex items-center justify-center gap-1.5"
+        {/* Two Column Details */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
+          {/* Left: Services & Qualifications */}
+          <div className="lg:col-span-7 space-y-6">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
+              <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-[#2563EB]" /> Services Offered
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {displayServices.map((srv) => {
+                  const vis = getServiceVisual(srv.name, srv.categoryName);
+                  const SrvIcon = vis.icon;
+                  return (
+                    <div
+                      key={srv.uniqueId}
+                      className="p-4 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-col justify-between gap-3"
                     >
-                      Book This Service <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Verified Customer Reviews */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-xs space-y-6">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div>
-                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                    <MessageSquare className="w-5 h-5 text-blue-600" /> Customer Ratings & Reviews
-                  </h2>
-                  <p className="text-xs text-slate-500">Feedback from verified completed bookings</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StarRating rating={Number(rating)} size="sm" />
-                  <span className="text-xs font-black text-slate-900">{rating} / 5.0</span>
-                </div>
-              </div>
-
-              {/* Reviews List */}
-              <div className="space-y-4">
-                {mockReviews.map((rev) => (
-                  <div key={rev.id} className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2.5">
-                    <div className="flex justify-between items-center">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-black text-xs flex items-center justify-center">
-                          {rev.author.charAt(0)}
+                      <div className="flex items-start gap-3">
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${vis.iconBg}`}>
+                          <SrvIcon className="w-4 h-4" />
                         </div>
-                        <div>
-                          <span className="font-extrabold text-xs text-slate-900 block">{rev.author}</span>
-                          <span className="text-[10px] text-emerald-600 font-bold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" /> Verified Completed Booking
-                          </span>
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-extrabold text-[#0F172A] truncate">{srv.name}</h3>
+                          <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                            Starts from ₹{srv.startingPrice || startingRate}
+                          </p>
                         </div>
                       </div>
-                      <span className="text-[11px] text-slate-400 font-semibold">{rev.date}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectProvider(srv)}
+                        className="w-full py-2 rounded-lg bg-white hover:bg-[#2563EB] text-[#2563EB] hover:text-white border border-slate-200 hover:border-[#2563EB] text-xs font-bold transition"
+                      >
+                        Select & Schedule
+                      </button>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
 
-                    <StarRating rating={rev.rating} size="sm" />
-                    <p className="text-xs text-slate-700 leading-relaxed font-normal">
-                      "{rev.comment}"
-                    </p>
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-3">
+              <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                <Award className="w-4 h-4 text-[#F59E0B]" /> Verification & Standards
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#64748B]">
+                {[
+                  'Government ID & background verified',
+                  'Carry standard calibrated tools',
+                  'Transparent distance & base billing',
+                  '30-day workmanship assurance',
+                ].map((item, idx) => (
+                  <div key={idx} className="flex items-center gap-2 p-3 rounded-xl bg-[#F8FAFC] border border-slate-200/70">
+                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <span className="font-medium text-[#0F172A]">{item}</span>
                   </div>
                 ))}
               </div>
             </div>
-
           </div>
 
-          {/* Sticky Right Sidebar Action Card */}
-          <div className="lg:col-span-4 sticky top-24 space-y-6">
-            
-            {/* Booking Card */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-xl space-y-5">
-              <div className="border-b border-slate-100 pb-4">
-                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">
-                  Direct Booking Guarantee
-                </span>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-3xl font-black text-[#14213d]">₹{startingRate}</span>
-                  <span className="text-xs text-slate-500 font-medium">starting service charge</span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-1">Conveyance charge calculated based on your doorstep address.</p>
+          {/* Right: Customer Reviews */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-[#2563EB]" /> Verified Reviews
+                </h2>
+                <span className="text-xs font-bold text-[#64748B] tabular-nums">{reviews.length} total</span>
               </div>
 
-              <div className="space-y-3 text-xs text-slate-600">
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-500">Service Coverage:</span>
-                  <span className="font-bold text-slate-800">Up to 60 km</span>
+              {reviews.length === 0 ? (
+                <EmptyState
+                  icon={Star}
+                  title="No customer reviews yet"
+                  description="Be one of the first customers to review this verified specialist after completing a booking."
+                />
+              ) : (
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                  {reviews.map((rev, idx) => (
+                    <div
+                      key={rev.uniqueId || idx}
+                      className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200/70 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-[#0F172A]">
+                          {rev.customerName || 'Verified Customer'}
+                        </span>
+                        <StarRating rating={rev.rating} />
+                      </div>
+                      {rev.comment && (
+                        <p className="text-xs text-[#64748B] leading-relaxed">"{rev.comment}"</p>
+                      )}
+                      <div className="flex items-center gap-1.5 text-[10px] text-[#64748B]">
+                        <Calendar className="w-3 h-3" />
+                        <span>{rev.createdAt ? new Date(rev.createdAt).toLocaleDateString() : 'Completed job'}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-500">Available Slot Today:</span>
-                  <span className="font-bold text-emerald-600">Immediate / Flexible</span>
-                </div>
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-500">Safety Compliance:</span>
-                  <span className="font-bold text-slate-800">100% Verified</span>
-                </div>
-              </div>
-
-              <button
-                onClick={() => handleSelectProvider()}
-                className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm rounded-2xl shadow-lg shadow-blue-600/25 transition active:scale-[0.98] flex items-center justify-center gap-2"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" /> Confirm & Book This Pro
-              </button>
-
-              <div className="pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-2">
-                <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>No upfront payment required. Pay directly after completion via Cash or UPI.</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <Clock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                  <span>Free cancellation up to 1 hour before scheduled technician visit.</span>
-                </div>
-              </div>
+              )}
             </div>
-
-            {/* Need Assistance Helper Card */}
-            <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200/80 text-xs space-y-2 text-slate-600">
-              <span className="font-extrabold text-slate-900 block text-xs">Have questions before booking?</span>
-              <p className="text-[11px] text-slate-500">
-                Our support team is available 24/7 to assist with quotes, multi-service bookings, and commercial requirements.
-              </p>
-              <Link to="/support" className="text-blue-600 font-extrabold text-xs inline-flex items-center gap-1 hover:underline pt-1">
-                Contact Customer Helpdesk <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
           </div>
-
         </div>
       </main>
 

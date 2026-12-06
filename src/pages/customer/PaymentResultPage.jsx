@@ -13,65 +13,73 @@ export default function PaymentResultPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const fetchPayment = async () => {
+      try {
+        const data = await paymentApi.getPaymentDetails(paymentRef);
+        setPaymentDetails(data);
+      } catch {
+        setPaymentDetails(null);
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchPayment();
   }, [paymentRef]);
 
-  const fetchPayment = async () => {
-    try {
-      const data = await paymentApi.getPaymentDetails(paymentRef);
-      setPaymentDetails(data);
-    } catch {
-      setPaymentDetails(null);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const isSuccess = Boolean(paymentDetails && (paymentDetails.status === 'SUCCESS' || paymentDetails.status === 'PAID'));
+  const isSuccess = Boolean(
+    paymentDetails && (paymentDetails.status === 'SUCCESS' || paymentDetails.status === 'PAID')
+  );
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <Header />
 
-      <main className="container mx-auto px-4 py-12 flex-1 max-w-xl flex items-center justify-center">
-        <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-xl border border-slate-100 w-full text-center space-y-6 animate-in fade-in zoom-in-95 duration-200">
-          {isSuccess ? (
+      <main className="container mx-auto px-4 py-12 flex-1 max-w-xl flex items-center justify-center animate-fadeIn">
+        <div className="bg-white rounded-2xl p-8 sm:p-10 shadow-lg border border-slate-200/90 w-full text-center space-y-6">
+          {loading ? (
+            <p className="text-sm font-semibold text-[#64748B] py-10">Verifying transaction...</p>
+          ) : isSuccess ? (
             <>
-              <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-md">
-                <CheckCircle2 className="w-10 h-10" />
+              <div className="w-16 h-16 bg-emerald-50 text-[#16A34A] border border-emerald-200 rounded-2xl flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-9 h-9" />
               </div>
 
               <div>
-                <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full uppercase tracking-wider">
+                <span className="text-[11px] font-bold text-[#16A34A] bg-emerald-50 px-3 py-1 rounded-full uppercase tracking-wider border border-emerald-200">
                   Verified Server-Side
                 </span>
-                <h1 className="text-2xl font-black text-slate-900 mt-2">Payment Successful!</h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  The backend has a verified payment status record for this transaction.
+                <h1 className="text-2xl font-extrabold text-[#0F172A] mt-3">Payment Successful</h1>
+                <p className="text-xs text-[#64748B] mt-1">
+                  Quick-Fix has recorded and verified your payment receipt.
                 </p>
               </div>
 
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-xs space-y-2 text-left">
+              <div className="bg-[#F8FAFC] p-4 rounded-xl border border-slate-200/80 text-xs space-y-2 text-left">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Transaction Ref:</span>
-                  <span className="font-mono font-bold text-slate-900">{paymentRef}</span>
+                  <span className="text-[#64748B]">Transaction Ref:</span>
+                  <span className="font-mono font-bold text-[#0F172A]">{paymentRef}</span>
                 </div>
                 {paymentDetails?.razorpayPaymentId && (
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Razorpay Payment ID:</span>
-                    <span className="font-mono font-bold text-slate-900">{paymentDetails.razorpayPaymentId}</span>
+                    <span className="text-[#64748B]">Razorpay ID:</span>
+                    <span className="font-mono font-bold text-[#0F172A]">
+                      {paymentDetails.razorpayPaymentId}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-sm">
-                  <span className="text-slate-800">Amount Paid:</span>
-                  <span className="text-indigo-600">₹{(paymentDetails?.amount || paymentDetails?.totalAmount || 0).toFixed(2)}</span>
+                  <span className="text-[#0F172A]">Amount Paid:</span>
+                  <span className="text-[#16A34A] tabular-nums">
+                    ₹{(paymentDetails?.amount || paymentDetails?.totalAmount || 0).toFixed(2)}
+                  </span>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-3 pt-2">
+              <div className="flex flex-col gap-3 pt-1">
                 <button
+                  type="button"
                   onClick={() => setShowReceipt(true)}
-                  className="w-full bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-extrabold py-3.5 px-4 rounded-2xl shadow-md transition flex items-center justify-center gap-2 text-sm"
+                  className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold py-3.5 px-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 text-sm"
                 >
                   <FileText className="w-4 h-4" /> View Verified Receipt
                 </button>
@@ -79,13 +87,13 @@ export default function PaymentResultPage() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <Link
                     to="/customer/bookings"
-                    className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
+                    className="py-3 px-4 bg-[#F8FAFC] hover:bg-slate-200 border border-slate-200 text-[#0F172A] font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
                   >
                     <Home className="w-4 h-4" /> My Bookings
                   </Link>
                   <Link
                     to="/customer/dashboard"
-                    className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
+                    className="py-3 px-4 bg-[#F8FAFC] hover:bg-slate-200 border border-slate-200 text-[#0F172A] font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
                   >
                     Dashboard <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -94,30 +102,32 @@ export default function PaymentResultPage() {
             </>
           ) : (
             <>
-              <div className="w-20 h-20 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto shadow-md">
-                <XCircle className="w-10 h-10" />
+              <div className="w-16 h-16 bg-red-50 text-[#DC2626] border border-red-200 rounded-2xl flex items-center justify-center mx-auto">
+                <XCircle className="w-9 h-9" />
               </div>
 
               <div>
-                <span className="text-xs font-bold text-rose-600 bg-rose-50 px-3 py-1 rounded-full uppercase tracking-wider">
-                  Payment Error
+                <span className="text-[11px] font-bold text-[#DC2626] bg-red-50 px-3 py-1 rounded-full uppercase tracking-wider border border-red-200">
+                  Verification Issue
                 </span>
-                <h1 className="text-2xl font-black text-slate-900 mt-2">Payment Verification Failed</h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  We could not verify the payment signature or the transaction was cancelled.
+                <h1 className="text-2xl font-extrabold text-[#0F172A] mt-3">
+                  Payment Could Not Be Verified
+                </h1>
+                <p className="text-xs text-[#64748B] mt-1">
+                  The transaction signature could not be confirmed or the window was closed early.
                 </p>
               </div>
 
-              <div className="flex flex-col gap-2.5 pt-4">
+              <div className="flex flex-col gap-2.5 pt-2">
                 <Link
                   to={`/customer/payment/${paymentDetails?.bookingUniqueId || paymentRef}`}
-                  className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-3 px-4 rounded-xl transition text-xs flex items-center justify-center gap-2"
+                  className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold py-3 px-4 rounded-xl transition text-xs flex items-center justify-center gap-2"
                 >
                   <RefreshCw className="w-4 h-4" /> Retry Payment
                 </Link>
                 <Link
                   to="/customer/bookings"
-                  className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl transition text-xs"
+                  className="w-full bg-[#F8FAFC] hover:bg-slate-200 border border-slate-200 text-[#0F172A] font-bold py-2.5 px-4 rounded-xl transition text-xs"
                 >
                   Back to My Bookings
                 </Link>
@@ -128,10 +138,7 @@ export default function PaymentResultPage() {
       </main>
 
       {showReceipt && (
-        <ReceiptModal
-          paymentUniqueId={paymentRef}
-          onClose={() => setShowReceipt(false)}
-        />
+        <ReceiptModal paymentUniqueId={paymentRef} onClose={() => setShowReceipt(false)} />
       )}
 
       <Footer />

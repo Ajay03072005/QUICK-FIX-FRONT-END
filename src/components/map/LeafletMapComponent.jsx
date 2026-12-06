@@ -1,139 +1,147 @@
-import React, { useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
+import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
-import StarRating from '../common/StarRating';
-
-// Custom Marker Icons using Leaflet L.divIcon for modern Emerald & Dark Slate design
-const createCustomerIcon = () => {
-  return L.divIcon({
-    className: 'custom-customer-pin',
-    html: `
-      <div style="background-color: #059669; color: white; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(5, 150, 105, 0.4); border: 3px solid white;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-      </div>
-    `,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
-    popupAnchor: [0, -20]
-  });
-};
-
-const createProviderIcon = (isRecommended = false, isSelected = false) => {
-  const bg = isSelected ? '#059669' : isRecommended ? '#047857' : '#0f172a';
-  const scale = isSelected || isRecommended ? '1.15' : '1.0';
-  return L.divIcon({
-    className: 'custom-provider-pin',
-    html: `
-      <div style="transform: scale(${scale}); background-color: ${bg}; color: white; padding: 6px 10px; border-radius: 20px; display: flex; align-items: center; gap: 4px; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.35); border: 2px solid white; font-weight: bold; font-size: 11px;">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-        ${isRecommended ? '⭐ Top' : 'Pro'}
-      </div>
-    `,
-    iconSize: [60, 32],
-    iconAnchor: [30, 16],
-    popupAnchor: [0, -18]
-  });
-};
-
-// Component to dynamically re-center map when location changes
-function MapRecenter({ center }) {
-  const map = useMap();
-  useEffect(() => {
-    if (center) {
-      map.setView(center, 13);
-    }
-  }, [center, map]);
-  return null;
-}
 
 export default function LeafletMapComponent({
+  center = [11.0168, 76.9558],
+  zoom = 13,
   customerLocation = null,
   providers = [],
   selectedProviderId = null,
-  onSelectProvider = () => {},
+  onSelectProvider = null,
   providerLocation = null,
-  route = [],
-  height = "500px"
+  route = null,
+  height = '420px',
 }) {
-  const customerLat = Number(customerLocation?.lat);
-  const customerLng = Number(customerLocation?.lng);
-  const centerPos = [customerLat, customerLng];
-  if (!Number.isFinite(customerLat) || !Number.isFinite(customerLng)) return null;
+  const mapRef = useRef(null);
+  const mapInstanceRef = useRef(null);
+  const layersRef = useRef([]);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+
+    if (!mapInstanceRef.current) {
+      mapInstanceRef.current = L.map(mapRef.current, {
+        center,
+        zoom,
+        zoomControl: true,
+        attributionControl: true,
+      });
+
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        maxZoom: 19,
+      }).addTo(mapInstanceRef.current);
+    }
+
+    const map = mapInstanceRef.current;
+
+    layersRef.current.forEach((layer) => map.removeLayer(layer));
+    layersRef.current = [];
+
+    const bounds = [];
+
+    // Customer Pin (Deep Navy with subtle pulse)
+    if (customerLocation?.lat && customerLocation?.lng) {
+      const customerIcon = L.divIcon({
+        className: 'custom-customer-pin',
+        html: `<div style="position:relative;width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
+                 <div style="position:absolute;inset:-4px;border-radius:50%;background:rgba(20,33,61,0.18);"></div>
+                 <div style="background:#14213D;width:22px;height:22px;border-radius:50%;border:3px solid white;box-shadow:0 4px 12px rgba(20,33,61,0.35);"></div>
+               </div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+      });
+      const marker = L.marker([customerLocation.lat, customerLocation.lng], { icon: customerIcon })
+        .addTo(map)
+        .bindPopup('<div style="padding:4px 6px;font-weight:700;color:#14213D;font-size:12px;">Your Service Location</div>');
+      layersRef.current.push(marker);
+      bounds.push([customerLocation.lat, customerLocation.lng]);
+    }
+
+    // Live Provider Marker (Royal Blue beacon)
+    if (providerLocation?.lat && providerLocation?.lng) {
+      const liveIcon = L.divIcon({
+        className: 'custom-provider-live-pin',
+        html: `<div style="position:relative;width:38px;height:38px;display:flex;align-items:center;justify-content:center;">
+                 <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.22);"></div>
+                 <div style="background:#2563EB;color:white;width:30px;height:30px;border-radius:50%;border:3px solid white;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 6px 14px rgba(37,99,235,0.4);">★</div>
+               </div>`,
+        iconSize: [38, 38],
+        iconAnchor: [19, 19],
+      });
+      const marker = L.marker([providerLocation.lat, providerLocation.lng], { icon: liveIcon })
+        .addTo(map)
+        .bindPopup('<div style="padding:4px 6px;font-weight:700;color:#2563EB;font-size:12px;">Technician En Route</div>');
+      layersRef.current.push(marker);
+      bounds.push([providerLocation.lat, providerLocation.lng]);
+    }
+
+    // Nearby Provider Pins
+    if (providers?.length > 0) {
+      providers.forEach((provider) => {
+        const lat = Number(provider.latitude || provider.lat);
+        const lng = Number(provider.longitude || provider.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+        const isSelected = provider.providerUniqueId === selectedProviderId;
+        const pinBg = isSelected ? '#2563EB' : '#F59E0B';
+        const pinScale = isSelected ? 'transform: scale(1.14);' : '';
+
+        const providerIcon = L.divIcon({
+          className: 'custom-provider-pin',
+          html: `<div style="background:${pinBg};color:white;padding:4px 10px;border-radius:999px;font-weight:800;font-size:11px;border:2px solid white;box-shadow:0 4px 12px rgba(20,33,61,0.25);white-space:nowrap;${pinScale}">
+                   ${provider.distanceKm ? `${Number(provider.distanceKm).toFixed(1)} km` : 'Pro'}
+                 </div>`,
+          iconSize: [68, 28],
+          iconAnchor: [34, 14],
+        });
+
+        const marker = L.marker([lat, lng], { icon: providerIcon })
+          .addTo(map)
+          .on('click', () => {
+            if (onSelectProvider) onSelectProvider(provider);
+          })
+          .bindPopup(`
+            <div style="min-width:155px;padding:6px;font-family:Inter,sans-serif;">
+              <div style="font-weight:800;font-size:13px;color:#0F172A;margin-bottom:2px;">${provider.name || provider.providerName || 'Quick-Fix Pro'}</div>
+              <div style="font-size:11px;color:#64748B;margin-bottom:4px;">★ ${provider.rating || 4.8} • ${provider.distanceKm ? `${Number(provider.distanceKm).toFixed(1)} km away` : 'Nearby'}</div>
+              ${provider.estimatedTotalPrice ? `<div style="font-size:12px;font-weight:800;color:#2563EB;">₹${provider.estimatedTotalPrice}</div>` : ''}
+            </div>
+          `);
+
+        layersRef.current.push(marker);
+        bounds.push([lat, lng]);
+      });
+    }
+
+    // Route Line
+    if (route && route.length >= 2) {
+      const polyline = L.polyline(route, {
+        color: '#2563EB',
+        weight: 4,
+        opacity: 0.85,
+        dashArray: '8, 8',
+      }).addTo(map);
+      layersRef.current.push(polyline);
+    }
+
+    if (bounds.length > 0) {
+      try {
+        map.fitBounds(bounds, { padding: [46, 46], maxZoom: 15 });
+      } catch {
+        map.setView(center, zoom);
+      }
+    } else {
+      map.setView(center, zoom);
+    }
+  }, [center, zoom, customerLocation, providers, selectedProviderId, providerLocation, route, onSelectProvider]);
 
   return (
-    <div style={{ height }} className="w-full relative rounded-2xl overflow-hidden shadow-lg border border-slate-200">
-      <MapContainer
-        center={centerPos}
-        zoom={13}
-        scrollWheelZoom={false}
-        className="w-full h-full"
-      >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-
-        <MapRecenter center={centerPos} />
-
-        {/* Customer Location Pin */}
-        <Marker position={centerPos} icon={createCustomerIcon()}>
-          <Popup>
-            <div className="p-1 space-y-1 text-slate-800">
-              <span className="text-[10px] font-bold uppercase text-emerald-700 tracking-wider">Your Service Address</span>
-              <p className="text-xs font-semibold">{customerLocation.name}</p>
-            </div>
-          </Popup>
-        </Marker>
-
-        {/* Nearby Provider Location Pins */}
-        {providers.map((prov) => {
-          const lat = Number(prov.coordinates?.lat ?? prov.latitude);
-          const lng = Number(prov.coordinates?.lng ?? prov.longitude);
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-          const isSelected = selectedProviderId === prov.providerUniqueId;
-
-          return (
-            <Marker
-              key={prov.providerUniqueId}
-              position={[lat, lng]}
-              icon={createProviderIcon(prov.recommended, isSelected)}
-              eventHandlers={{
-                click: () => onSelectProvider(prov)
-              }}
-            >
-              <Popup>
-                <div className="p-2 space-y-2 max-w-xs">
-                  {prov.recommended && (
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                      ⭐ Recommended for You
-                    </span>
-                  )}
-                  <h4 className="text-xs font-bold text-slate-900 leading-tight">{prov.providerName}</h4>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600">
-                    <StarRating rating={prov.rating} />
-                    <span className="font-semibold text-slate-800">{prov.distance} km away</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                    <span className="text-xs font-bold text-emerald-700">₹{prov.estimatedPrice} est.</span>
-                    <button
-                      onClick={() => onSelectProvider(prov)}
-                      className="px-2.5 py-1 text-[10px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs"
-                    >
-                      Select Provider
-                    </button>
-                  </div>
-                </div>
-              </Popup>
-            </Marker>
-          );
-        })}
-        {providerLocation?.lat != null && providerLocation?.lng != null && (
-          <Marker position={[providerLocation.lat, providerLocation.lng]} icon={createProviderIcon(false, true)}>
-            <Popup><span className="text-xs font-semibold">Assigned provider</span></Popup>
-          </Marker>
-        )}
-        {route.length > 1 && <Polyline positions={route} pathOptions={{ color: '#059669', weight: 5, opacity: 0.85 }} />}
-      </MapContainer>
+    <div
+      className="relative rounded-2xl overflow-hidden border border-slate-200/90 shadow-sm w-full bg-slate-100"
+      style={{ height }}
+    >
+      <div ref={mapRef} className="w-full h-full" />
     </div>
   );
 }

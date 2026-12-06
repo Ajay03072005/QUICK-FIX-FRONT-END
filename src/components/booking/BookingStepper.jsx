@@ -4,44 +4,57 @@ import { Check } from 'lucide-react';
 export default function BookingStepper({ currentStep = 1 }) {
   const steps = [
     { number: 1, title: 'Select Service' },
-    { number: 2, title: 'Select Address' },
-    { number: 3, title: 'Date & Time' },
-    { number: 4, title: 'Nearby Provider' },
-    { number: 5, title: 'Confirm' }
+    { number: 2, title: 'Service Address' },
+    { number: 3, title: 'Date & Slot' },
+    { number: 4, title: 'Choose Provider' },
+    { number: 5, title: 'Confirm & Track' },
   ];
 
-  return (
-    <div className="w-full bg-white p-4 lg:p-6 rounded-2xl border border-slate-200/80 shadow-xs mb-8">
-      <div className="flex items-center justify-between relative max-w-4xl mx-auto">
-        {/* Background Connecting Bar */}
-        <div className="absolute top-1/2 left-0 right-0 h-1 bg-slate-200 -translate-y-1/2 z-0 hidden sm:block"></div>
+  const activeStep = steps.find((s) => s.number === currentStep) || steps[0];
 
-        {/* Dynamic Progress Fill */}
+  return (
+    <div className="w-full bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] mb-6">
+      {/* Mobile compact header */}
+      <div className="flex sm:hidden items-center justify-between mb-3">
+        <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+          Step {currentStep} of {steps.length}
+        </span>
+        <span className="text-xs font-extrabold text-[#14213D]">{activeStep.title}</span>
+      </div>
+
+      <div className="flex items-center justify-between relative max-w-4xl mx-auto">
+        <div className="absolute top-4 left-6 right-6 h-1 bg-slate-200 rounded-full z-0 hidden sm:block" />
         <div
-          className="absolute top-1/2 left-0 h-1 bg-blue-600 -translate-y-1/2 z-0 transition-all duration-500 hidden sm:block"
-          style={{ width: `${((currentStep - 1) / (steps.length - 1)) * 100}%` }}
-        ></div>
+          className="absolute top-4 left-6 h-1 bg-[#2563EB] rounded-full z-0 transition-all duration-500 hidden sm:block"
+          style={{
+            width: `calc(${Math.max(0, ((currentStep - 1) / (steps.length - 1)) * 100)}% - 24px)`,
+          }}
+        />
 
         {steps.map((step) => {
           const isCompleted = currentStep > step.number;
           const isCurrent = currentStep === step.number;
 
           return (
-            <div key={step.number} className="relative z-10 flex flex-col items-center group">
+            <div key={step.number} className="relative z-10 flex flex-col items-center">
               <div
-                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-300 ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 tabular-nums ${
                   isCompleted
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                    ? 'bg-[#16A34A] text-white shadow-sm'
                     : isCurrent
-                    ? 'bg-[#14213d] text-white ring-4 ring-blue-500/20 shadow-md'
-                    : 'bg-white text-slate-400 border-2 border-slate-200'
+                    ? 'bg-[#14213D] text-white ring-4 ring-[#2563EB]/20 shadow-md'
+                    : 'bg-white text-[#64748B] border-2 border-slate-200'
                 }`}
               >
-                {isCompleted ? <Check className="w-5 h-5" /> : step.number}
+                {isCompleted ? <Check className="w-4 h-4" /> : step.number}
               </div>
               <span
-                className={`mt-2 text-xs font-semibold hidden md:block text-center ${
-                  isCurrent ? 'text-blue-700 font-bold' : isCompleted ? 'text-slate-700' : 'text-slate-400'
+                className={`mt-2 text-[11px] hidden md:block text-center whitespace-nowrap ${
+                  isCurrent
+                    ? 'text-[#14213D] font-extrabold'
+                    : isCompleted
+                    ? 'text-[#16A34A] font-bold'
+                    : 'text-[#64748B] font-medium'
                 }`}
               >
                 {step.title}

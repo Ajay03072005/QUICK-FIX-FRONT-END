@@ -1,81 +1,157 @@
 @import "tailwindcss";
 
+:root {
+  --qf-primary: #14213D;
+  --qf-secondary: #2563EB;
+  --qf-accent: #F59E0B;
+  --qf-bg: #F8FAFC;
+  --qf-surface: #FFFFFF;
+  --qf-text: #0F172A;
+  --qf-text-muted: #64748B;
+  --qf-success: #16A34A;
+  --qf-error: #DC2626;
+  --qf-border: #E2E8F0;
+}
+
 @layer base {
-  :root {
-    --color-primary: #14213d; /* Deep Navy */
-    --color-primary-hover: #0f172a;
-    --color-secondary: #2563eb; /* Royal Blue */
-    --color-secondary-hover: #1d4ed8;
-    --color-accent: #f59e0b; /* Amber */
-    --color-accent-hover: #d97706;
-    --color-success: #16a34a;
-    --color-warning: #f59e0b;
-    --color-error: #dc2626;
-    --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--qf-bg);
+    color: var(--qf-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
   }
 }
 
-body {
-  font-family: var(--font-sans);
-  background-color: #f8fafc;
-  color: #111827;
-  overflow-x: hidden;
+/* Custom Animations & Micro-Interactions */
+@keyframes qfFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-button,
-a,
-input,
-select,
-textarea {
-  -webkit-tap-highlight-color: transparent;
+@keyframes qfModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
+@keyframes qfDropdownOpen {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-:focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
+@keyframes qfToastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-/* Custom Leaflet Map Pins & Popups - Premium Navy & Blue Styling */
-.leaflet-container {
-  width: 100%;
-  height: 100%;
-  border-radius: 1rem;
-  z-index: 10;
-  border: 1px solid #e2e8f0;
+@keyframes qfShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
 }
 
-.custom-provider-icon,
-.custom-customer-icon {
-  background: transparent;
-  border: none;
+@layer utilities {
+  .animate-fadeIn {
+    animation: qfFadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-slide-up {
+    animation: qfToastSlideUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-modal-in {
+    animation: qfModalPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-dropdown-in {
+    animation: qfDropdownOpen 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 37%, #f1f5f9 63%);
+    background-size: 200% 100%;
+    animation: qfShimmer 1.4s ease-in-out infinite;
+  }
+
+  .qf-card {
+    background: var(--qf-surface);
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(20, 33, 61, 0.03);
+  }
+
+  .qf-card-hover {
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+
+  .qf-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: #cbd5e1;
+    box-shadow: 0 10px 25px -5px rgba(20, 33, 61, 0.08), 0 4px 10px -4px rgba(37, 99, 235, 0.06);
+  }
 }
 
-.custom-popup .leaflet-popup-content-wrapper {
-  background: #ffffff;
-  color: #14213d;
-  border-radius: 1rem;
-  padding: 0.5rem;
-  box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-  border: 1px solid #e2e8f0;
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn,
+  .animate-slide-up,
+  .animate-modal-in,
+  .animate-dropdown-in,
+  .skeleton-shimmer,
+  .qf-card-hover {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
-.custom-popup .leaflet-popup-tip {
-  background: #ffffff;
-}
-
-/* Custom Scrollbar */
+/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -87,24 +163,34 @@ button:disabled {
   background: #94a3b8;
 }
 
-/* Premium Card & Glow utilities */
-.navy-glow {
-  box-shadow: 0 10px 30px -10px rgba(20, 33, 61, 0.35);
+/* Leaflet map container overrides */
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif !important;
+  z-index: 10;
 }
 
-.blue-glow {
-  box-shadow: 0 10px 30px -10px rgba(37, 99, 235, 0.35);
+.leaflet-popup-content-wrapper {
+  border-radius: 14px !important;
+  box-shadow: 0 12px 28px -6px rgba(20, 33, 61, 0.18) !important;
+  padding: 2px !important;
+  border: 1px solid #e2e8f0 !important;
 }
 
+.leaflet-popup-tip {
+  box-shadow: none !important;
+}
+
+/* Reusable premium card (kept for compatibility) */
 .premium-card {
-  background: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.8);
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 1.25rem;
+  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.05);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .premium-card:hover {
-  border-color: rgba(37, 99, 235, 0.4);
-  box-shadow: 0 12px 24px -4px rgba(20, 33, 61, 0.08);
   transform: translateY(-2px);
+  box-shadow: 0 12px 24px -6px rgba(20, 33, 61, 0.09);
+  border-color: #cbd5e1;
 }

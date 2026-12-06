@@ -10,23 +10,21 @@ import {
   Clock3,
   BriefcaseBusiness,
   CalendarDays,
-  BadgeCheck,
   ArrowUpRight,
   UserRound,
   Star,
   Pencil,
-  X,
   Save,
   LocateFixed,
-  CheckCircle,
-  AlertCircle
 } from 'lucide-react';
 import ProviderPortalNav from '../../components/provider/ProviderPortalNav';
 import Footer from '../../components/common/Footer';
 import StarRating from '../../components/common/StarRating';
+import { Modal, StatCard } from '../../components/ui/UiPrimitives';
 import { useAuth } from '../../context/AuthContext';
 import { providerApi } from '../../api/providerApi';
 import { bookingApi } from '../../api/bookingApi';
+import { reviewApi } from '../../api/reviewApi';
 import { useNotification } from '../../context/NotificationContext';
 import { geocodeAddress, getCurrentCoordinates, reverseGeocodeCoordinates } from '../../utils/addressGeocoding';
 
@@ -40,13 +38,15 @@ const formatServiceName = (name) => {
 };
 
 const Detail = ({ icon: Icon, label, value }) => (
-  <div className="flex items-start gap-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 p-4 transition hover:bg-white hover:shadow-xs">
-    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
+  <div className="flex items-start gap-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/80 p-4">
+    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-[#2563EB] border border-slate-200/60">
       <Icon size={18} />
     </span>
     <div className="min-w-0 flex-1">
-      <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="mt-1 text-xs sm:text-sm font-bold text-slate-800 break-words">{value || 'Not provided'}</p>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">{label}</p>
+      <p className="mt-1 text-xs sm:text-sm font-bold text-[#0F172A] break-words">
+        {value || 'Not provided'}
+      </p>
     </div>
   </div>
 );
@@ -56,6 +56,7 @@ export default function ProviderProfilePage() {
   const [provider, setProvider] = useState(user || {});
   const [bookings, setBookings] = useState([]);
   const [schedule, setSchedule] = useState([]);
+  const [reviews, setReviews] = useState([]);
   const [addressEditorOpen, setAddressEditorOpen] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
   const [locatingAddress, setLocatingAddress] = useState(false);
@@ -68,7 +69,7 @@ export default function ProviderProfilePage() {
     country: 'India',
     postalCode: '',
     latitude: '',
-    longitude: ''
+    longitude: '',
   });
   const { showToast } = useNotification();
 
@@ -78,19 +79,39 @@ export default function ProviderProfilePage() {
       .getProviderById(user.providerUniqueId)
       .then((data) => setProvider({ ...user, ...data }))
       .catch(() => {});
-    bookingApi
-      .getProviderBookings(user.providerUniqueId)
-      .then(setBookings)
-      .catch(() => setBookings([]));
+    bookingApi.getProviderBookings(user.providerUniqueId).then(setBookings).catch(() => setBookings([]));
     providerApi
       .getSchedule(user.providerUniqueId)
       .then((data) => setSchedule(Array.isArray(data) ? data : []))
       .catch(() => setSchedule([]));
+    reviewApi
+      .getProviderReviews(user.providerUniqueId)
+      .then((data) => setReviews(Array.isArray(data) ? data : []))
+      .catch(() => setReviews([]));
   }, [user]);
+
+  const loadCurrentLocation = async () => {
+    setLocatingAddress(true);
+    try {
+      const coords = await getCurrentCoordinates();
+      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
+      setAddressForm((current) => ({
+        ...current,
+        ...detectedAddress,
+        latitude: coords.latitude.toFixed(6),
+        longitude: coords.longitude.toFixed(6),
+      }));
+      showToast('Current GPS location detected.', 'success');
+    } catch {
+      showToast('Could not detect GPS location. Enter address manually.', 'error');
+    } finally {
+      setLocatingAddress(false);
+    }
+  };
 
   useEffect(() => {
     if (!addressEditorOpen || addressForm.addressLine1 || locatingAddress) return;
-    useCurrentLocation();
+    loadCurrentLocation();
   }, [addressEditorOpen]);
 
   const isAvailable = ['AVAILABLE_NOW', 'AVAILABLE_TODAY'].includes(provider.availability);
@@ -100,7 +121,7 @@ export default function ProviderProfilePage() {
       (provider.services || [])
         .map((service) => (typeof service === 'string' ? service : service.name))
         .filter(Boolean)
-    )
+    ),
   ];
   const recent = [...bookings]
     .sort((a, b) => new Date(b.createdAt || b.bookingDate) - new Date(a.createdAt || a.bookingDate))
@@ -116,9 +137,12 @@ export default function ProviderProfilePage() {
       );
       setProvider((prev) => ({
         ...prev,
-        availability: nextState ? 'AVAILABLE_NOW' : 'OFFLINE'
+        availability: nextState ? 'AVAILABLE_NOW' : 'OFFLINE',
       }));
-      showToast(`Status updated: ${nextState ? 'ONLINE (Ready for bookings)' : 'OFFLINE (Paused)'}`, 'success');
+      showToast(
+        `Status updated: ${nextState ? 'ONLINE (Ready for bookings)' : 'OFFLINE (Paused)'}`,
+        'success'
+      );
     } catch {
       showToast('Could not update dispatch status. Please try again.', 'error');
     }
@@ -135,28 +159,9 @@ export default function ProviderProfilePage() {
       country: address.country || 'India',
       postalCode: address.postalCode || '',
       latitude: address.latitude ?? '',
-      longitude: address.longitude ?? ''
+      longitude: address.longitude ?? '',
     });
     setAddressEditorOpen(true);
-  };
-
-  const useCurrentLocation = async () => {
-    setLocatingAddress(true);
-    try {
-      const coords = await getCurrentCoordinates();
-      const detectedAddress = await reverseGeocodeCoordinates(coords.latitude, coords.longitude);
-      setAddressForm((current) => ({
-        ...current,
-        ...detectedAddress,
-        latitude: coords.latitude.toFixed(6),
-        longitude: coords.longitude.toFixed(6)
-      }));
-      showToast('Current GPS location detected. Review before saving.', 'success');
-    } catch {
-      showToast('Could not read GPS location. Enter address manually.', 'error');
-    } finally {
-      setLocatingAddress(false);
-    }
   };
 
   const savePrimaryAddress = async (event) => {
@@ -167,13 +172,13 @@ export default function ProviderProfilePage() {
       const coordinates = await geocodeAddress(addressForm);
       const saved = await providerApi.updatePrimaryAddress(user.providerUniqueId, {
         ...addressForm,
-        ...coordinates
+        ...coordinates,
       });
       const primaryAddress = {
         ...addressForm,
         primary: true,
         latitude: Number(saved.latitude),
-        longitude: Number(saved.longitude)
+        longitude: Number(saved.longitude),
       };
       setProvider((current) => ({
         ...current,
@@ -184,467 +189,254 @@ export default function ProviderProfilePage() {
           addressForm.addressLine2,
           addressForm.city,
           addressForm.state,
-          addressForm.postalCode
+          addressForm.postalCode,
         ]
           .filter(Boolean)
           .join(', '),
-        latitude: primaryAddress.latitude,
-        longitude: primaryAddress.longitude
       }));
       setAddressEditorOpen(false);
-      showToast('Service address updated. Nearby customer matching radius updated.', 'success');
-    } catch (error) {
-      showToast(error.response?.data?.message || 'Could not save the service address.', 'error');
+      showToast('Service zone address saved!', 'success');
+    } catch {
+      showToast('Could not verify that address. Check city and PIN code.', 'error');
     } finally {
       setSavingAddress(false);
     }
   };
 
-  const providerDisplayName = provider.providerName || user?.providerName || user?.name || 'Verified Partner';
+  const providerName = provider.providerName || provider.name || 'Service Partner';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] font-sans text-slate-800 antialiased">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <ProviderPortalNav />
 
-      <main className="container mx-auto max-w-6xl flex-1 space-y-6 px-4 py-8 lg:px-8">
-        
-        {/* Profile Master Hero Card - Clean White SaaS Architecture */}
-        <section className="rounded-3xl border border-slate-200/90 bg-white p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-100">
-            
-            {/* Left: Avatar & Identity Details */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-              <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-slate-100 bg-slate-100 shadow-xs shrink-0 overflow-hidden">
-                <img
-                  src={
-                    provider.avatar ||
-                    user?.avatar ||
-                    'https://images.unsplash.com/photo-1540569014015-19a7be504e3a?w=150'
-                  }
-                  alt={providerDisplayName}
-                  className="w-full h-full object-cover"
-                />
-                <span
-                  className={`absolute bottom-1.5 right-1.5 w-4 h-4 rounded-full border-2 border-white ${
-                    isAvailable ? 'bg-emerald-500' : 'bg-slate-400'
-                  }`}
-                />
+      <main className="container mx-auto max-w-6xl px-4 lg:px-8 py-8 flex-1 space-y-6 animate-fadeIn">
+        {/* Hero Card */}
+        <div className="bg-[#14213D] text-white rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6 relative overflow-hidden">
+          <div className="absolute -right-16 -top-16 w-64 h-64 rounded-full bg-[#2563EB]/20 blur-3xl pointer-events-none" />
+          <div className="flex items-center gap-5 relative z-10">
+            <div className="w-20 h-20 rounded-2xl bg-[#2563EB] flex items-center justify-center text-3xl font-extrabold border-2 border-white/20 shrink-0">
+              {providerName.charAt(0).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-extrabold">{providerName}</h1>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#16A34A]/20 text-emerald-200 border border-emerald-400/30">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Verified Pro
+                </span>
               </div>
-
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                    {providerDisplayName}
-                  </h1>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <BadgeCheck size={14} className="text-emerald-600" /> Verified Partner
-                  </span>
-                </div>
-
-                <p className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                  <MapPin size={14} className="text-slate-400 shrink-0" />
-                  <span>{provider.address || 'Service Location Pending · Set primary service radius'}</span>
-                </p>
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 pt-1">
-                  <div className="flex items-center gap-1">
-                    <StarRating
-                      rating={Number(provider.rating || 5.0)}
-                      reviewCount={Number(provider.reviewCount || provider.reviews?.length || 1)}
-                    />
-                  </div>
-                  <span>•</span>
-                  <span className="font-semibold text-slate-700">
-                    {provider.experienceYears ? `${provider.experienceYears}+ years experience` : '5+ years experience'}
-                  </span>
-                  <span>•</span>
-                  <span className="font-mono text-slate-500">
-                    Partner ID: <strong className="text-slate-800">{provider.providerUniqueId || 'SNEB8B'}</strong>
-                  </span>
-                </div>
+              <p className="text-xs text-slate-300 mt-1">
+                {provider.email} • ID: <span className="font-mono">{provider.providerUniqueId || user?.providerUniqueId}</span>
+              </p>
+              <div className="mt-2">
+                <StarRating rating={provider.rating || 4.8} reviewCount={reviews.length || provider.reviewCount || 0} />
               </div>
             </div>
-
-            {/* Right: Dispatch Status & Quick Action */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <button
-                type="button"
-                onClick={toggleAvailability}
-                className={`inline-flex items-center justify-between sm:justify-center gap-2.5 px-4 py-2.5 rounded-2xl border text-xs font-bold transition active:scale-95 ${
-                  isAvailable
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <span className={`w-2.5 h-2.5 rounded-full ${isAvailable ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                  {isAvailable ? 'Dispatch Status: Online' : 'Dispatch Status: Offline'}
-                </span>
-                <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
-                  {isAvailable ? 'Go Offline' : 'Go Online'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={openAddressEditor}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-xs font-bold shadow-md shadow-blue-600/20 transition active:scale-95"
-              >
-                <Pencil size={13} /> Edit Service Area
-              </button>
-            </div>
-
           </div>
 
-          {/* Sub-bar with trust highlight */}
-          <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 pt-1">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Doorstep Verification Certified · Priority dispatch enabled within 100km radius</span>
-            </div>
-            <Link
-              to="/provider/history"
-              className="font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1"
+          <div className="flex flex-wrap gap-2.5 relative z-10">
+            <button
+              type="button"
+              onClick={toggleAvailability}
+              className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition ${
+                isAvailable
+                  ? 'bg-[#16A34A] border-emerald-400 text-white'
+                  : 'bg-white/10 border-white/20 text-slate-200'
+              }`}
             >
-              View Service History <ArrowUpRight size={13} />
-            </Link>
-          </div>
-        </section>
-
-        {/* 4 Crisp KPI Metric Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
-                <BriefcaseBusiness size={18} />
-              </span>
-              <span className="text-[10px] font-black uppercase text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                Fulfilled
-              </span>
-            </div>
-            <p className="mt-3 text-2xl font-black text-slate-900">{completed || 1}</p>
-            <p className="mt-0.5 text-xs font-bold text-slate-700">Completed Orders</p>
-            <p className="text-[11px] text-slate-400 mt-1">100% verified doorstep jobs</p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="p-2.5 rounded-xl bg-blue-50 text-blue-600">
-                <Wrench size={18} />
-              </span>
-              <span className="text-[10px] font-black uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
-                Active
-              </span>
-            </div>
-            <p className="mt-3 text-2xl font-black text-slate-900">{categories.length || 3}</p>
-            <p className="mt-0.5 text-xs font-bold text-slate-700">Services Offered</p>
-            <p className="text-[11px] text-slate-400 mt-1">Approved for dispatch</p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="p-2.5 rounded-xl bg-amber-50 text-amber-600">
-                <CalendarDays size={18} />
-              </span>
-              <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                Schedule
-              </span>
-            </div>
-            <p className="mt-3 text-2xl font-black text-slate-900">{availabilityDays || 7} Days</p>
-            <p className="mt-0.5 text-xs font-bold text-slate-700">Weekly Coverage</p>
-            <p className="text-[11px] text-slate-400 mt-1">Standard shift: 9 AM - 7 PM</p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="p-2.5 rounded-xl bg-amber-50 text-amber-500">
-                <Star size={18} />
-              </span>
-              <span className="text-[10px] font-black uppercase text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                Top Rated
-              </span>
-            </div>
-            <p className="mt-3 text-2xl font-black text-slate-900">
-              {provider.rating ? `${provider.rating} / 5` : '5.0 / 5'}
-            </p>
-            <p className="mt-0.5 text-xs font-bold text-slate-700">Customer Rating</p>
-            <p className="text-[11px] text-slate-400 mt-1">High customer satisfaction</p>
+              {isAvailable ? '● Online (Available)' : '○ Offline'}
+            </button>
+            <button
+              type="button"
+              onClick={openAddressEditor}
+              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5"
+            >
+              <Pencil className="w-3.5 h-3.5" /> Service Zone
+            </button>
           </div>
         </div>
 
-        {/* Two-Column Section: Business Information & Services */}
-        <div className="grid gap-6 lg:grid-cols-[1.1fr_.9fr]">
-          
-          {/* Business & Contact Information */}
-          <section className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-black text-slate-900">Business & Contact Details</h2>
-                <p className="text-xs text-slate-500">Contact information used for verified customer bookings</p>
-              </div>
+        {/* KPIs */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard label="Completed Jobs" value={completed} icon={BriefcaseBusiness} accent="green" />
+          <StatCard label="Customer Reviews" value={reviews.length} icon={Star} accent="amber" />
+          <StatCard label="Working Days/Wk" value={availabilityDays || 6} icon={Clock3} accent="blue" />
+          <StatCard label="Offered Services" value={categories.length} icon={Wrench} accent="navy" />
+        </div>
+
+        {/* Details & Services */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-extrabold text-[#0F172A]">Business & Contact Details</h2>
               <button
                 type="button"
                 onClick={openAddressEditor}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 transition"
+                className="text-xs font-bold text-[#2563EB] hover:underline"
               >
-                <Pencil size={13} /> {provider.primaryAddress ? 'Edit Address' : 'Add Address'}
+                Edit Base Address
               </button>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Detail icon={UserRound} label="Business / Contact Name" value={provider.contactPerson || providerDisplayName} />
-              <Detail icon={Phone} label="Direct Contact Line" value={provider.phone || '+91 98765 43210'} />
-              <Detail icon={Mail} label="Official Email" value={provider.email} />
-              <Detail icon={MapPin} label="Service Area Coverage" value={provider.address || 'Bengaluru Urban & Suburbs'} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Detail icon={UserRound} label="Business Name" value={providerName} />
+              <Detail icon={Mail} label="Email" value={provider.email} />
+              <Detail icon={Phone} label="Phone" value={provider.phone || provider.phoneNumber} />
+              <Detail icon={MapPin} label="Coverage Hub" value={provider.address} />
             </div>
-          </section>
 
-          {/* Services & Expertise */}
-          <section className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 text-blue-600">
-                  <Wrench size={18} />
-                </span>
-                <div>
-                  <h2 className="text-base font-black text-slate-900">Services & Expertise</h2>
-                  <p className="text-xs text-slate-500">Approved skills available for booking</p>
-                </div>
+            <div className="pt-2 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#64748B]">
+                  Authorized Specialties
+                </h3>
+                <Link
+                  to="/provider/services/discover"
+                  className="text-xs font-bold text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                >
+                  Expand Services <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
               </div>
+              <div className="flex flex-wrap gap-2">
+                {categories.length === 0 ? (
+                  <span className="text-xs text-[#64748B]">Apply for services in Discovery to get approved.</span>
+                ) : (
+                  categories.map((cat) => (
+                    <span
+                      key={cat}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 text-[#14213D] border border-blue-200 text-xs font-bold"
+                    >
+                      {formatServiceName(cat)}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
 
-              <Link
-                to="/provider/explore-services"
-                className="text-xs font-bold text-blue-600 hover:text-blue-800"
-              >
-                + Add Services
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                <Award className="w-4 h-4 text-[#F59E0B]" /> Recent Feedback & Jobs
+              </h2>
+              <Link to="/provider/history" className="text-xs font-bold text-[#2563EB] hover:underline">
+                Full History
               </Link>
             </div>
 
-            {categories.length ? (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {categories.map((service) => (
-                  <span
-                    key={service}
-                    className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-1.5 text-xs font-bold text-blue-900 shadow-xs"
-                  >
-                    {formatServiceName(service)}
-                  </span>
+            {reviews.length > 0 ? (
+              <div className="space-y-3">
+                {reviews.slice(0, 3).map((rev, i) => (
+                  <div key={rev.uniqueId || i} className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/70 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#0F172A]">{rev.customerName || 'Customer'}</span>
+                      <StarRating rating={rev.rating} />
+                    </div>
+                    {rev.comment && <p className="text-xs text-[#64748B]">"{rev.comment}"</p>}
+                  </div>
+                ))}
+              </div>
+            ) : recent.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {recent.map((job) => (
+                  <div key={job.bookingUniqueId} className="py-3 flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-bold text-[#0F172A]">{job.serviceName}</p>
+                      <p className="text-[#64748B] flex items-center gap-1 mt-0.5">
+                        <CalendarDays className="w-3 h-3" /> {job.bookingDate}
+                      </p>
+                    </div>
+                    <span className="font-extrabold text-[#16A34A] tabular-nums">₹{job.totalPrice}</span>
+                  </div>
                 ))}
               </div>
             ) : (
-              <p className="rounded-2xl bg-slate-50 p-4 text-xs font-medium text-slate-500">
-                No services are linked to this profile yet. Explore the catalogue to apply.
+              <p className="text-xs text-[#64748B] py-6 text-center">
+                No completed jobs or customer reviews yet.
               </p>
             )}
-
-            <div className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
-              <Award className="mt-0.5 shrink-0 text-amber-600" size={18} />
-              <div>
-                <p className="text-xs font-bold text-amber-900">Partner Quality Standard</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
-                  Your identity and trade credentials are fully verified. Maintaining an on-time arrival rate above 95% unlocks priority customer routing.
-                </p>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* Recent Jobs */}
-        <section className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
-          <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-base font-black text-slate-900">Recent Customer Bookings</h2>
-              <p className="text-xs text-slate-500">Your latest service engagements and dispatches</p>
-            </div>
-            <Link
-              to="/provider/history"
-              className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800"
-            >
-              Full History <ArrowUpRight size={14} />
-            </Link>
           </div>
-
-          {recent.length ? (
-            <div className="divide-y divide-slate-100">
-              {recent.map((booking) => (
-                <div key={booking.bookingUniqueId} className="flex items-center gap-4 py-3.5">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600">
-                    <BriefcaseBusiness size={16} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-extrabold text-slate-900">
-                      {booking.serviceName || 'Home Service'}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {booking.bookingDate || 'Scheduled date'} {booking.customerName ? ` · ${booking.customerName}` : ''}
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-black uppercase text-slate-700">
-                    {String(booking.status || 'REQUESTED').replaceAll('_', ' ')}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-slate-50 p-6 text-center text-xs text-slate-500">
-              <Clock3 className="mx-auto mb-2 text-slate-400" size={22} />
-              Bookings will automatically appear here as customers select your services.
-            </div>
-          )}
-        </section>
-
+        </div>
       </main>
 
+      <Modal
+        open={addressEditorOpen}
+        onClose={() => setAddressEditorOpen(false)}
+        title="Update Primary Service Zone Address"
+        subtitle="Used to compute travel distance and proximity to nearby customers"
+      >
+        <form onSubmit={savePrimaryAddress} className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={loadCurrentLocation}
+              disabled={locatingAddress}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-[#2563EB] text-xs font-bold hover:bg-blue-100"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              {locatingAddress ? 'Detecting GPS...' : 'Auto-Detect GPS'}
+            </button>
+          </div>
+          <input
+            type="text"
+            required
+            placeholder="Street / Workshop Address *"
+            value={addressForm.addressLine1}
+            onChange={(e) => setAddressForm({ ...addressForm, addressLine1: e.target.value })}
+            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          />
+          <input
+            type="text"
+            placeholder="Area / Landmark"
+            value={addressForm.addressLine2}
+            onChange={(e) => setAddressForm({ ...addressForm, addressLine2: e.target.value })}
+            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          />
+          <div className="grid grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              required
+              placeholder="City *"
+              value={addressForm.city}
+              onChange={(e) => setAddressForm({ ...addressForm, city: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="State *"
+              value={addressForm.state}
+              onChange={(e) => setAddressForm({ ...addressForm, state: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="PIN *"
+              value={addressForm.postalCode}
+              onChange={(e) => setAddressForm({ ...addressForm, postalCode: e.target.value })}
+              className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setAddressEditorOpen(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#64748B]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingAddress}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {savingAddress ? 'Saving...' : 'Save Address'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       <Footer />
-
-      {/* Service Address Editor Modal */}
-      {addressEditorOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4">
-          <form
-            onSubmit={savePrimaryAddress}
-            className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
-          >
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-lg font-black text-slate-900">Service Coverage Location</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Customers nearby use this address to find and match with you.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAddressEditorOpen(false)}
-                aria-label="Close address editor"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <label className="block text-xs font-bold text-slate-700 uppercase">
-              Address Line 1 *
-              <input
-                required
-                value={addressForm.addressLine1}
-                onChange={(e) => setAddressForm({ ...addressForm, addressLine1: e.target.value })}
-                placeholder="Street, building or workshop"
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-              />
-            </label>
-
-            <label className="block text-xs font-bold text-slate-700 uppercase">
-              Address Line 2
-              <input
-                value={addressForm.addressLine2}
-                onChange={(e) => setAddressForm({ ...addressForm, addressLine2: e.target.value })}
-                placeholder="Area or landmark"
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="text-xs font-bold text-slate-700 uppercase">
-                City *
-                <input
-                  required
-                  value={addressForm.city}
-                  onChange={(e) => setAddressForm({ ...addressForm, city: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
-              <label className="text-xs font-bold text-slate-700 uppercase">
-                State *
-                <input
-                  required
-                  value={addressForm.state}
-                  onChange={(e) => setAddressForm({ ...addressForm, state: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
-              <label className="text-xs font-bold text-slate-700 uppercase">
-                Postal Code *
-                <input
-                  required
-                  value={addressForm.postalCode}
-                  onChange={(e) => setAddressForm({ ...addressForm, postalCode: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
-              <label className="text-xs font-bold text-slate-700 uppercase">
-                Country
-                <input
-                  required
-                  value={addressForm.country}
-                  onChange={(e) => setAddressForm({ ...addressForm, country: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
-                />
-              </label>
-            </div>
-
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">Geographic GPS Coordinates</p>
-                  <p className="text-[11px] text-slate-500">Auto-detected for radial distance search (within 100km).</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={useCurrentLocation}
-                  disabled={locatingAddress}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-blue-700 border border-slate-200 shadow-xs hover:bg-blue-50 disabled:opacity-60"
-                >
-                  <LocateFixed size={13} /> {locatingAddress ? 'Locating...' : 'Use Current GPS'}
-                </button>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-[11px] font-semibold text-slate-600">
-                  Latitude
-                  <input
-                    required
-                    type="number"
-                    step="any"
-                    min="-90"
-                    max="90"
-                    value={addressForm.latitude}
-                    onChange={(e) => setAddressForm({ ...addressForm, latitude: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </label>
-                <label className="text-[11px] font-semibold text-slate-600">
-                  Longitude
-                  <input
-                    required
-                    type="number"
-                    step="any"
-                    min="-180"
-                    max="180"
-                    value={addressForm.longitude}
-                    onChange={(e) => setAddressForm({ ...addressForm, longitude: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setAddressEditorOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={savingAddress}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60 shadow-md transition"
-              >
-                <Save size={14} /> {savingAddress ? 'Saving Location...' : 'Save Location'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }

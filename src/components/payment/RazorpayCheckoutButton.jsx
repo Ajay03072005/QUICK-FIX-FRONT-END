@@ -7,14 +7,15 @@ export default function RazorpayCheckoutButton({ booking, onPaymentSuccess, onPa
   const [loading, setLoading] = useState(false);
   const { showToast } = useNotification();
 
-  const loadRazorpayScript = () => new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
+  const loadRazorpayScript = () =>
+    new Promise((resolve) => {
+      if (window.Razorpay) return resolve(true);
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
 
   const handleInitiatePayment = async () => {
     setLoading(true);
@@ -38,9 +39,9 @@ export default function RazorpayCheckoutButton({ booking, onPaymentSuccess, onPa
         prefill: {
           name: order.customerName || '',
           email: order.customerEmail || '',
-          contact: order.customerPhone || ''
+          contact: order.customerPhone || '',
         },
-        theme: { color: '#059669' },
+        theme: { color: '#14213D' },
         handler: async (response) => {
           try {
             const verification = await paymentApi.verifyPayment({
@@ -49,7 +50,7 @@ export default function RazorpayCheckoutButton({ booking, onPaymentSuccess, onPa
               razorpayOrderId: response.razorpay_order_id,
               razorpayPaymentId: response.razorpay_payment_id,
               razorpaySignature: response.razorpay_signature,
-              customerUniqueId: booking.customerUniqueId
+              customerUniqueId: booking.customerUniqueId,
             });
             if (!verification.verified) throw new Error('Payment could not be verified.');
             showToast('Payment verified by the server.', 'success');
@@ -65,8 +66,8 @@ export default function RazorpayCheckoutButton({ booking, onPaymentSuccess, onPa
           ondismiss: () => {
             setLoading(false);
             showToast('Payment window closed before checkout completed.', 'warning');
-          }
-        }
+          },
+        },
       });
       checkout.on('payment.failed', (event) => {
         setLoading(false);
@@ -83,13 +84,14 @@ export default function RazorpayCheckoutButton({ booking, onPaymentSuccess, onPa
 
   return (
     <button
+      type="button"
       onClick={handleInitiatePayment}
       disabled={loading}
-      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 px-6 rounded-2xl shadow-lg transition flex items-center justify-center gap-3 border border-emerald-500/20 disabled:opacity-60"
+      className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold py-3.5 px-6 rounded-xl shadow-md transition active:scale-[0.98] flex items-center justify-center gap-3 disabled:opacity-60 tabular-nums"
     >
       {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <CreditCard className="w-5 h-5" />}
-      <span>{loading ? 'Processing payment…' : `Pay ₹${(booking.totalAmount || booking.totalPrice || 0).toFixed(2)} with Razorpay`}</span>
-      {!loading && <Lock className="w-4 h-4 ml-auto" />}
+      <span>{loading ? 'Processing payment…' : `Pay ₹${(Number(booking.totalAmount || booking.totalPrice) || 0).toFixed(2)} Online`}</span>
+      {!loading && <Lock className="w-4 h-4 ml-auto opacity-80" />}
     </button>
   );
 }
