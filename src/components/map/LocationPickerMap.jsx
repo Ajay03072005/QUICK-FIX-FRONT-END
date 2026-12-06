@@ -293,7 +293,7 @@ export default function LocationPickerMap({
       }
       geocodeTimerRef.current = window.setTimeout(() => {
         reverseLookupAt(center.lat, center.lng, 'map-pin', null);
-      }, 380);
+      }, 650);
     });
 
     mapRef.current = map;

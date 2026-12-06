@@ -143,6 +143,8 @@ export async function geocodeAddress(address) {
   throw new Error('Address not found');
 }
 
+const reverseGeocodeCache = new Map();
+
 export async function searchPlaceSuggestions(
   query,
   { nearLat = null, nearLng = null, limit = 6, signal } = {}
@@ -168,114 +170,31 @@ export async function searchPlaceSuggestions(
     params.set('bounded', '0');
   }
 
-  const photonUrl = new URL('https://photon.komoot.io/api/');
-  photonUrl.searchParams.set('q', trimmed);
-  photonUrl.searchParams.set('lang', 'en');
-  photonUrl.searchParams.set('limit', String(limit));
-  // Bias India roughly if no fine-tuned local center
-  if (Number.isFinite(Number(nearLat)) && Number.isFinite(Number(nearLng))) {
-    photonUrl.searchParams.set('lat', String(nearLat));
-    photonUrl.searchParams.set('lon', String(nearLng));
-  }
+  const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
+  });
+  if (!response.ok) return [];
+  const results = await response.json();
+  if (!Array.isArray(results)) return [];
 
-  const [nomSettled, photonSettled] = await Promise.allSettled([
-    fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-      signal,
-      headers: { Accept: 'application/json', 'Accept-Language': 'en' },
-    }).then((r) => (r.ok ? r.json() : [])),
-    fetch(photonUrl.toString(), {
-      signal,
-      headers: { Accept: 'application/json' },
-    }).then((r) => (r.ok ? r.json() : { features: [] })),
-  ]);
-
-  if (signal?.aborted) return [];
-
-  const mappedNom =
-    nomSettled.status === 'fulfilled' && Array.isArray(nomSettled.value)
-      ? nomSettled.value
-          .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
-          .map((item) => {
-            const parsed = formatNominatimParts(item, Number(item.lat), Number(item.lon));
-            const parts = String(item.display_name || '')
-              .split(',')
-              .map((s) => s.trim());
-            return {
-              id: `nom-${item.place_id || `${item.lat}-${item.lon}`}`,
-              title: parsed.shortLabel || parts[0] || item.display_name,
-              subtitle: parts.slice(1, 4).join(', ') || item.display_name,
-              displayName: item.display_name || '',
-              latitude: Number(item.lat),
-              longitude: Number(item.lon),
-              parsed,
-            };
-          })
-      : [];
-
-  const mappedPhoton =
-    photonSettled.status === 'fulfilled' && Array.isArray(photonSettled.value?.features)
-      ? photonSettled.value.features
-          .filter((f) => {
-            const props = f?.properties || {};
-            return (
-              Array.isArray(f?.geometry?.coordinates) &&
-              f.geometry.coordinates.length >= 2 &&
-              (!props.countrycode || String(props.countrycode).toUpperCase() === 'IN')
-            );
-          })
-          .map((f, idx) => {
-            const props = f.properties || {};
-            const [lng, lat] = f.geometry.coordinates.map(Number);
-            const doorNo = String(props.housenumber || '').trim();
-            const street = pickPreferEnglish(props.street);
-            const area = pickPreferEnglish(props.district, props.locality, props.suburb);
-            const city = pickPreferEnglish(props.city, props.county, props.name);
-            const state = pickPreferEnglish(props.state);
-            const postalCode = String(props.postcode || '').trim();
-            const title =
-              [pickPreferEnglish(props.name), street, city].filter(Boolean).slice(0, 2).join(', ') ||
-              city ||
-              'Pinned Location';
-            const subtitle = [area, city, state, postalCode].filter(Boolean).join(', ');
-            return {
-              id: `ph-${props.osm_id || idx}-${lat.toFixed(4)}-${lng.toFixed(4)}`,
-              title,
-              subtitle,
-              displayName: [title, subtitle].filter(Boolean).join(', '),
-              latitude: lat,
-              longitude: lng,
-              parsed: {
-                doorNo,
-                street,
-                area,
-                landmark: props.osm_key !== 'highway' ? pickPreferEnglish(props.name) : '',
-                addressLine1: [doorNo, street || pickPreferEnglish(props.name) || area]
-                  .filter(Boolean)
-                  .join(', '),
-                addressLine2: area || '',
-                city,
-                state,
-                postalCode,
-                country: pickPreferEnglish(props.country) || 'India',
-                latitude: lat,
-                longitude: lng,
-                shortLabel: title,
-                displayName: [title, subtitle].filter(Boolean).join(', '),
-              },
-            };
-          })
-      : [];
-
-  const combined = [...mappedNom, ...mappedPhoton];
-  const deduped = [];
-  for (const item of combined) {
-    const duplicate = deduped.some(
-      (existing) => haversineMeters(existing.latitude, existing.longitude, item.latitude, item.longitude) < 80
-    );
-    if (!duplicate) deduped.push(item);
-    if (deduped.length >= limit) break;
-  }
-  return deduped;
+  return results
+    .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
+    .map((item) => {
+      const parsed = formatNominatimParts(item, Number(item.lat), Number(item.lon));
+      const parts = String(item.display_name || '')
+        .split(',')
+        .map((s) => s.trim());
+      return {
+        id: `nom-${item.place_id || `${item.lat}-${item.lon}`}`,
+        title: parsed.shortLabel || parts[0] || item.display_name,
+        subtitle: parts.slice(1, 4).join(', ') || item.display_name,
+        displayName: item.display_name || '',
+        latitude: Number(item.lat),
+        longitude: Number(item.lon),
+        parsed,
+      };
+    });
 }
 
 /**
@@ -445,117 +364,22 @@ function formatNominatimParts(result, latitude, longitude) {
   };
 }
 
-async function fetchPhotonNearbyDetails(latitude, longitude, signal) {
-  const url = `https://photon.komoot.io/reverse?lon=${encodeURIComponent(
-    longitude
-  )}&lat=${encodeURIComponent(latitude)}&lang=en&limit=6`;
-  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  if (!res.ok) return null;
-  const json = await res.json();
-  const features = Array.isArray(json?.features) ? json.features : [];
-  if (features.length === 0) return null;
-
-  let doorNo = '';
-  let street = '';
-  let area = '';
-  let landmark = '';
-  let city = '';
-  let state = '';
-  let postalCode = '';
-
-  for (const feat of features) {
-    const props = feat?.properties || {};
-    const coords = feat?.geometry?.coordinates;
-    const dist =
-      Array.isArray(coords) && coords.length >= 2
-        ? haversineMeters(latitude, longitude, Number(coords[1]), Number(coords[0]))
-        : 999;
-
-    if (!doorNo && props.housenumber && dist <= 65) {
-      doorNo = String(props.housenumber).trim();
-    }
-    if (!street && props.street && dist <= 180) {
-      street = pickPreferEnglish(props.street);
-    }
-    if (
-      !street &&
-      props.osm_key === 'highway' &&
-      props.name &&
-      dist <= 160
-    ) {
-      street = pickPreferEnglish(props.name);
-    }
-    if (
-      !landmark &&
-      props.name &&
-      props.osm_key !== 'highway' &&
-      props.osm_key !== 'boundary' &&
-      props.osm_key !== 'place' &&
-      dist <= 160
-    ) {
-      landmark = pickPreferEnglish(props.name);
-    }
-    if (!area && (props.district || props.locality || props.suburb)) {
-      area = pickPreferEnglish(props.district, props.locality, props.suburb);
-    }
-    if (!city && (props.city || props.county)) {
-      city = pickPreferEnglish(props.city, props.county);
-    }
-    if (!state && props.state) {
-      state = pickPreferEnglish(props.state);
-    }
-    if (!postalCode && props.postcode) {
-      postalCode = String(props.postcode).trim();
-    }
-  }
-
-  return { doorNo, street, area, landmark, city, state, postalCode };
-}
-
-async function fetchOverpassNearestStreetAndHouse(latitude, longitude, signal) {
-  const query = `[out:json][timeout:4];(way(around:140,${latitude},${longitude})["highway"]["name"];node(around:60,${latitude},${longitude})["addr:housenumber"];way(around:60,${latitude},${longitude})["addr:housenumber"];node(around:120,${latitude},${longitude})["name"]["amenity"];node(around:120,${latitude},${longitude})["name"]["shop"];);out center 8;`;
-  const res = await fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: `data=${encodeURIComponent(query)}`,
+async function fetchNominatimReverse(lat, lng, zoom, signal) {
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    addressdetails: '1',
+    namedetails: '1',
+    zoom: String(zoom),
+    'accept-language': 'en',
+    lat: String(lat),
+    lon: String(lng),
   });
-  if (!res.ok) return null;
-  const json = await res.json();
-  const elements = Array.isArray(json?.elements) ? json.elements : [];
-  if (elements.length === 0) return null;
-
-  const withDistance = elements
-    .map((el) => {
-      const eLat = el.lat ?? el.center?.lat;
-      const eLng = el.lon ?? el.center?.lon;
-      const dist =
-        eLat != null && eLng != null ? haversineMeters(latitude, longitude, eLat, eLng) : 9999;
-      return { el, dist };
-    })
-    .sort((a, b) => a.dist - b.dist);
-
-  let doorNo = '';
-  let street = '';
-  let landmark = '';
-
-  for (const { el, dist } of withDistance) {
-    const tags = el.tags || {};
-    if (!doorNo && tags['addr:housenumber'] && dist <= 55) {
-      doorNo = String(tags['addr:housenumber']).trim();
-      if (!street && tags['addr:street']) {
-        street = pickPreferEnglish(tags['addr:street']);
-      }
-    }
-    if (!street && tags.highway) {
-      street = pickPreferEnglish(tags['name:en'], tags.int_name, tags.name);
-    }
-    if (!landmark && (tags.amenity || tags.shop)) {
-      landmark = pickPreferEnglish(tags['name:en'], tags.int_name, tags.name);
-    }
-  }
-
-  return { doorNo, street, landmark };
+  const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
+  });
+  if (!response.ok) throw new Error(`Nominatim ${response.status}`);
+  return formatNominatimParts(await response.json(), lat, lng);
 }
 
 async function tryMapboxReverse(latitude, longitude, signal) {
@@ -607,123 +431,72 @@ async function tryMapboxReverse(latitude, longitude, signal) {
 export async function reverseGeocodeCoordinates(latitude, longitude, { signal } = {}) {
   const lat = Number(latitude);
   const lng = Number(longitude);
+  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  if (reverseGeocodeCache.has(cacheKey)) {
+    return reverseGeocodeCache.get(cacheKey);
+  }
 
   // 1. High-precision Mapbox reverse geocoding if configured
   try {
     const mapboxResult = await tryMapboxReverse(lat, lng, signal);
     if (mapboxResult && (mapboxResult.street || mapboxResult.doorNo)) {
+      reverseGeocodeCache.set(cacheKey, mapboxResult);
       return mapboxResult;
     }
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
   }
 
-  // 2. Parallel Nominatim (hierarchy + English tags) + Photon (nearest streets, doors & POIs)
-  const nominatimParams = new URLSearchParams({
-    format: 'jsonv2',
-    addressdetails: '1',
-    namedetails: '1',
-    zoom: '18',
-    'accept-language': 'en',
-    lat: String(lat),
-    lon: String(lng),
-  });
+  // 2. Primary CORS-safe Nominatim zoom=18 lookup (house/building/POI/street)
+  let base = await fetchNominatimReverse(lat, lng, 18, signal);
 
-  const [nomRes, photonRes] = await Promise.allSettled([
-    fetch(`https://nominatim.openstreetmap.org/reverse?${nominatimParams.toString()}`, {
-      signal,
-      headers: { Accept: 'application/json', 'Accept-Language': 'en' },
-    }).then(async (r) => {
-      if (!r.ok) throw new Error(`Nominatim ${r.status}`);
-      return formatNominatimParts(await r.json(), lat, lng);
-    }),
-    fetchPhotonNearbyDetails(lat, lng, signal),
-  ]);
-
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  const base =
-    nomRes.status === 'fulfilled'
-      ? nomRes.value
-      : {
-          doorNo: '',
-          street: '',
-          building: '',
-          area: '',
-          landmark: '',
-          addressLine1: '',
-          addressLine2: '',
-          city: '',
-          state: '',
-          postalCode: '',
-          country: 'India',
-          latitude: lat,
-          longitude: lng,
-          shortLabel: '',
-          displayName: '',
-        };
-
-  const photon = photonRes.status === 'fulfilled' ? photonRes.value : null;
-
-  let doorNo = base.doorNo || photon?.doorNo || '';
-  let street = base.street || photon?.street || '';
-  let landmark = base.landmark || photon?.landmark || '';
-  const area = base.area || photon?.area || '';
-  const city = base.city || photon?.city || '';
-  const state = base.state || photon?.state || '';
-  const postalCode = base.postalCode || photon?.postalCode || '';
-
-  // 3. If still no street/door (e.g. inside an un-addressed colony plot), query nearest road/POI via Overpass
-  if (!street || (!doorNo && !landmark)) {
+  // 3. If zoom=18 landed on an enclosed polygon with no road, retry zoom=17 (street level) once
+  if (!base.street && !signal?.aborted) {
     try {
-      const overpass = await fetchOverpassNearestStreetAndHouse(lat, lng, signal);
-      if (overpass) {
-        if (!doorNo && overpass.doorNo) doorNo = overpass.doorNo;
-        if (!street && overpass.street) street = overpass.street;
-        if (!landmark && overpass.landmark) landmark = overpass.landmark;
+      const streetLevel = await fetchNominatimReverse(lat, lng, 17, signal);
+      if (streetLevel.street) {
+        base = {
+          ...base,
+          street: streetLevel.street,
+          doorNo: base.doorNo || streetLevel.doorNo,
+          landmark: base.landmark || streetLevel.building || '',
+        };
       }
     } catch (err) {
       if (err?.name === 'AbortError') throw err;
     }
   }
 
-  const streetOrArea = street || (area ? area : '');
+  const streetOrArea = base.street || base.area || '';
   const addressLine1 =
-    [doorNo, base.building && base.building !== streetOrArea ? base.building : '', streetOrArea]
+    [base.doorNo, base.building && base.building !== streetOrArea ? base.building : '', streetOrArea]
       .filter(Boolean)
       .join(', ') || base.addressLine1;
 
   const line2Parts = [
-    area && !addressLine1.toLowerCase().includes(area.toLowerCase()) ? area : '',
-    landmark && !addressLine1.toLowerCase().includes(landmark.toLowerCase())
-      ? `Near ${landmark}`
+    base.area && !addressLine1.toLowerCase().includes(base.area.toLowerCase()) ? base.area : '',
+    base.landmark && !addressLine1.toLowerCase().includes(base.landmark.toLowerCase())
+      ? `Near ${base.landmark}`
       : '',
   ].filter(Boolean);
 
   const addressLine2 = line2Parts.join(' • ') || base.addressLine2;
   const shortLabel =
-    [doorNo ? `No. ${doorNo}` : '', street || landmark || area, city]
+    [base.doorNo ? `No. ${base.doorNo}` : '', base.street || base.landmark || base.area, base.city]
       .filter(Boolean)
       .slice(0, 3)
       .join(', ') ||
     base.displayName ||
     'Pinned Spot';
 
-  return {
+  const finalResult = {
     ...base,
-    doorNo,
-    street,
-    area,
-    landmark,
     addressLine1,
     addressLine2,
-    city,
-    state,
-    postalCode,
     shortLabel,
   };
+  reverseGeocodeCache.set(cacheKey, finalResult);
+  return finalResult;
 }
 
 export function composeAddressLine1(doorNo, streetLine) {
