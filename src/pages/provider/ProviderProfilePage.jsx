@@ -26,7 +26,7 @@ import { providerApi } from '../../api/providerApi';
 import { bookingApi } from '../../api/bookingApi';
 import { reviewApi } from '../../api/reviewApi';
 import { useNotification } from '../../context/NotificationContext';
-import { geocodeAddress } from '../../utils/addressGeocoding';
+import { applyPickedLocationToForm, composeAddressLine1, geocodeAddress } from '../../utils/addressGeocoding';
 
 const formatServiceName = (name) => {
   if (!name) return '';
@@ -90,17 +90,7 @@ export default function ProviderProfilePage() {
   }, [user]);
 
   const handleMapLocationPicked = useCallback((picked) => {
-    setAddressForm((current) => ({
-      ...current,
-      addressLine1: picked.addressLine1 || current.addressLine1,
-      addressLine2: picked.addressLine2 ?? current.addressLine2,
-      city: picked.city || current.city,
-      state: picked.state || current.state,
-      postalCode: picked.postalCode || current.postalCode,
-      country: picked.country || current.country || 'India',
-      latitude: picked.latitude,
-      longitude: picked.longitude,
-    }));
+    setAddressForm((current) => applyPickedLocationToForm(current, picked));
   }, []);
 
   const isAvailable = ['AVAILABLE_NOW', 'AVAILABLE_TODAY'].includes(provider.availability);
@@ -141,6 +131,7 @@ export default function ProviderProfilePage() {
     const address = provider.primaryAddress || {};
     setAddressForm({
       addressType: address.addressType || 'SERVICE',
+      doorNo: '',
       addressLine1: address.addressLine1 || '',
       addressLine2: address.addressLine2 || '',
       city: address.city || '',
@@ -158,18 +149,22 @@ export default function ProviderProfilePage() {
     if (!user?.providerUniqueId) return;
     setSavingAddress(true);
     try {
-      const lat = Number(addressForm.latitude);
-      const lng = Number(addressForm.longitude);
+      const payload = {
+        ...addressForm,
+        addressLine1: composeAddressLine1(addressForm.doorNo, addressForm.addressLine1),
+      };
+      const lat = Number(payload.latitude);
+      const lng = Number(payload.longitude);
       const coordinates =
         Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0
           ? { latitude: lat, longitude: lng }
-          : await geocodeAddress(addressForm);
+          : await geocodeAddress(payload);
       const saved = await providerApi.updatePrimaryAddress(user.providerUniqueId, {
-        ...addressForm,
+        ...payload,
         ...coordinates,
       });
       const primaryAddress = {
-        ...addressForm,
+        ...payload,
         primary: true,
         latitude: Number(saved.latitude),
         longitude: Number(saved.longitude),
@@ -179,11 +174,11 @@ export default function ProviderProfilePage() {
         primaryAddress,
         addresses: [primaryAddress],
         address: [
-          addressForm.addressLine1,
-          addressForm.addressLine2,
-          addressForm.city,
-          addressForm.state,
-          addressForm.postalCode,
+          payload.addressLine1,
+          payload.addressLine2,
+          payload.city,
+          payload.state,
+          payload.postalCode,
         ]
           .filter(Boolean)
           .join(', '),
@@ -366,14 +361,23 @@ export default function ProviderProfilePage() {
             onSelectLocation={handleMapLocationPicked}
             height="220px"
           />
-          <input
-            type="text"
-            required
-            placeholder="Street / Workshop Address *"
-            value={addressForm.addressLine1}
-            onChange={(e) => setAddressForm({ ...addressForm, addressLine1: e.target.value })}
-            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              placeholder="Door / Flat / Workshop No."
+              value={addressForm.doorNo || ''}
+              onChange={(e) => setAddressForm({ ...addressForm, doorNo: e.target.value })}
+              className="p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Street / Road / Main Road *"
+              value={addressForm.addressLine1}
+              onChange={(e) => setAddressForm({ ...addressForm, addressLine1: e.target.value })}
+              className="sm:col-span-2 p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+          </div>
           <input
             type="text"
             placeholder="Area / Landmark"

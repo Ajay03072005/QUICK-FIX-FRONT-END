@@ -8,7 +8,7 @@ import LocationPickerMap from '../../components/map/LocationPickerMap';
 import { customerApi } from '../../api/customerApi';
 import { useNotification } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
-import { geocodeAddress } from '../../utils/addressGeocoding';
+import { applyPickedLocationToForm, composeAddressLine1, geocodeAddress } from '../../utils/addressGeocoding';
 import { useBooking } from '../../context/BookingContext';
 
 export default function SavedAddressesPage() {
@@ -18,6 +18,7 @@ export default function SavedAddressesPage() {
   const [saving, setSaving] = useState(false);
   const [newAddr, setNewAddr] = useState({
     label: 'HOME',
+    doorNo: '',
     addressLine1: '',
     addressLine2: '',
     city: '',
@@ -41,17 +42,7 @@ export default function SavedAddressesPage() {
   }, [user?.customerUniqueId]);
 
   const handleMapLocationPicked = useCallback((picked) => {
-    setNewAddr((current) => ({
-      ...current,
-      addressLine1: picked.addressLine1 || current.addressLine1,
-      addressLine2: picked.addressLine2 ?? current.addressLine2,
-      city: picked.city || current.city,
-      state: picked.state || current.state,
-      postalCode: picked.postalCode || current.postalCode,
-      country: picked.country || current.country || 'India',
-      latitude: picked.latitude,
-      longitude: picked.longitude,
-    }));
+    setNewAddr((current) => applyPickedLocationToForm(current, picked));
   }, []);
 
   const handleDelete = (id) => {
@@ -74,8 +65,12 @@ export default function SavedAddressesPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const coordinates = await resolveCoordinatesForSave(newAddr);
-      await customerApi.addSavedAddress(user.customerUniqueId, { ...newAddr, ...coordinates });
+      const payload = {
+        ...newAddr,
+        addressLine1: composeAddressLine1(newAddr.doorNo, newAddr.addressLine1),
+      };
+      const coordinates = await resolveCoordinatesForSave(payload);
+      await customerApi.addSavedAddress(user.customerUniqueId, { ...payload, ...coordinates });
       showToast('New address saved', 'success');
       setShowAddModal(false);
       fetchAddresses();
@@ -90,6 +85,7 @@ export default function SavedAddressesPage() {
     setEditingAddress(address);
     setNewAddr({
       label: address.type || address.label || 'HOME',
+      doorNo: '',
       addressLine1: address.addressLine1 || '',
       addressLine2: address.addressLine2 || '',
       city: address.city || '',
@@ -106,9 +102,13 @@ export default function SavedAddressesPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const coordinates = await resolveCoordinatesForSave(newAddr);
-      await customerApi.updateSavedAddress(user.customerUniqueId, editingAddress.uniqueId, {
+      const payload = {
         ...newAddr,
+        addressLine1: composeAddressLine1(newAddr.doorNo, newAddr.addressLine1),
+      };
+      const coordinates = await resolveCoordinatesForSave(payload);
+      await customerApi.updateSavedAddress(user.customerUniqueId, editingAddress.uniqueId, {
+        ...payload,
         ...coordinates,
       });
       showToast('Address updated successfully', 'success');
@@ -116,7 +116,7 @@ export default function SavedAddressesPage() {
       setShowAddModal(false);
       if (bookingDraft.address?.id === editingAddress.id) {
         updateDraft({
-          address: { ...editingAddress, ...newAddr, ...coordinates },
+          address: { ...editingAddress, ...payload, ...coordinates },
           bookingUniqueId: undefined,
           provider: null,
         });
@@ -273,14 +273,23 @@ export default function SavedAddressesPage() {
             </div>
           </div>
 
-          <input
-            type="text"
-            required
-            placeholder="Street / House No. / Building *"
-            value={newAddr.addressLine1}
-            onChange={(e) => setNewAddr({ ...newAddr, addressLine1: e.target.value })}
-            className="w-full p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              placeholder="Door / Flat / House No."
+              value={newAddr.doorNo || ''}
+              onChange={(e) => setNewAddr({ ...newAddr, doorNo: e.target.value })}
+              className="p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Street / Road / Building *"
+              value={newAddr.addressLine1}
+              onChange={(e) => setNewAddr({ ...newAddr, addressLine1: e.target.value })}
+              className="sm:col-span-2 p-3 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+          </div>
           <input
             type="text"
             placeholder="Area / Landmark"

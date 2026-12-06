@@ -137,10 +137,10 @@ export default function LocationPickerMap({
           setPinnedCoords({ lat: fix.latitude, lng: fix.longitude });
           const targetZoom =
             fix.accuracy != null && fix.accuracy <= 60
-              ? 17
+              ? 18
               : fix.accuracy != null && fix.accuracy <= 250
-              ? 16
-              : 14;
+              ? 17
+              : 15;
           suppressNextMoveRef.current = true;
           map.setView([fix.latitude, fix.longitude], targetZoom, { animate: true });
           drawAccuracyCircle(fix.latitude, fix.longitude, fix.accuracy);
@@ -154,10 +154,10 @@ export default function LocationPickerMap({
       if (map) {
         const finalZoom =
           coords.accuracy != null && coords.accuracy <= 60
-            ? 17
+            ? 18
             : coords.accuracy != null && coords.accuracy <= 250
-            ? 16
-            : 14;
+            ? 17
+            : 15;
         suppressNextMoveRef.current = true;
         map.flyTo([coords.latitude, coords.longitude], finalZoom, { animate: true, duration: 0.55 });
         drawAccuracyCircle(coords.latitude, coords.longitude, coords.accuracy);
@@ -179,7 +179,7 @@ export default function LocationPickerMap({
 
     const map = L.map(mapContainerRef.current, {
       center: [startLat, startLng],
-      zoom: hasInitial ? 17 : 14,
+      zoom: hasInitial ? 18 : 15,
       zoomControl: false,
       attributionControl: true,
     });

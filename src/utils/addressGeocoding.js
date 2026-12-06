@@ -4,8 +4,30 @@ const normalizeAddressText = (raw) =>
     .replace(/\bTamilnadu\b/gi, 'Tamil Nadu')
     .replace(/\bTuticorin\b/gi, 'Thoothukudi');
 
+const isAsciiLatin = (val) => Boolean(val && /^[\u0020-\u007E]+$/.test(String(val).trim()));
+
+const pickPreferEnglish = (...candidates) => {
+  const cleaned = candidates
+    .map((c) => (typeof c === 'string' ? c.trim() : ''))
+    .filter(Boolean);
+  return cleaned.find(isAsciiLatin) || cleaned[0] || '';
+};
+
+const haversineMeters = (lat1, lon1, lat2, lon2) => {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
 const buildQueries = (address) => {
   const normalized = [
+    address.doorNo,
     address.addressLine1,
     address.addressLine2,
     address.city,
@@ -90,6 +112,7 @@ export async function searchPlaceSuggestions(
     limit: String(limit),
     countrycodes: 'in',
     addressdetails: '1',
+    namedetails: '1',
     'accept-language': 'en',
     q: trimmed,
   });
@@ -113,8 +136,10 @@ export async function searchPlaceSuggestions(
   return results
     .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
     .map((item) => {
-      const parsed = formatReverseAddressParts(item, Number(item.lat), Number(item.lon));
-      const parts = String(item.display_name || '').split(',').map((s) => s.trim());
+      const parsed = formatNominatimParts(item, Number(item.lat), Number(item.lon));
+      const parts = String(item.display_name || '')
+        .split(',')
+        .map((s) => s.trim());
       return {
         id: String(item.place_id || `${item.lat}-${item.lon}`),
         title: parsed.shortLabel || parts[0] || item.display_name,
@@ -198,7 +223,6 @@ export function getCurrentCoordinates({
       },
       (error) => {
         if (settled) return;
-        // If we already got a partial candidate before an intermittent error, return it
         if (best) {
           finish(watchId, best);
           return;
@@ -223,39 +247,71 @@ export function getCurrentCoordinates({
   });
 }
 
-function formatReverseAddressParts(result, latitude, longitude) {
+function formatNominatimParts(result, latitude, longitude) {
   const address = result?.address || {};
-  const primaryParts = [
-    address.house_number,
-    address.building || address.amenity || address.shop || address.office,
-    address.road || address.pedestrian || address.footway || address.path,
-  ].filter(Boolean);
+  const named = result?.namedetails || {};
 
-  const area =
-    address.suburb ||
-    address.neighbourhood ||
-    address.quarter ||
-    address.residential ||
-    address.city_district ||
+  const doorNo = String(address.house_number || '').trim();
+  const building = pickPreferEnglish(
+    address.building,
+    address.house_name,
+    address.amenity,
+    address.shop,
+    address.office,
+    named['name:en'],
+    named.int_name
+  );
+  const street = pickPreferEnglish(
+    address.road,
+    address.pedestrian,
+    address.footway,
+    address.residential,
+    address.path
+  );
+  const area = pickPreferEnglish(
+    address.neighbourhood,
+    address.suburb,
+    address.quarter,
+    address.hamlet,
+    address.city_district
+  );
+  const city = pickPreferEnglish(
+    address.city,
+    address.town,
+    address.village,
+    address.municipality,
+    address.state_district,
+    address.county
+  );
+
+  const primaryLine =
+    [doorNo, building && building !== area ? building : '', street].filter(Boolean).join(', ') ||
+    area ||
+    String(result?.display_name || '')
+      .split(',')[0]
+      ?.trim() ||
     '';
 
-  const city =
-    address.city || address.town || address.village || address.municipality || address.county || '';
-
-  const addressLine1 =
-    primaryParts.join(', ') || area || String(result?.display_name || '').split(',')[0] || '';
   const shortLabel =
-    [address.road || area || addressLine1, city].filter(Boolean).slice(0, 2).join(', ') ||
+    [doorNo ? `No. ${doorNo}` : '', street || building || area, city]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ') ||
     result?.display_name ||
     'Pinned Spot';
 
   return {
-    addressLine1,
-    addressLine2: area && area !== addressLine1 ? area : address.state_district || '',
+    doorNo,
+    street,
+    building: building && building !== area ? building : '',
+    area,
+    landmark: '',
+    addressLine1: primaryLine,
+    addressLine2: area && area !== primaryLine ? area : '',
     city,
-    state: address.state || '',
-    postalCode: address.postcode || '',
-    country: address.country || 'India',
+    state: pickPreferEnglish(address.state),
+    postalCode: String(address.postcode || '').trim(),
+    country: pickPreferEnglish(address.country) || 'India',
     latitude,
     longitude,
     shortLabel,
@@ -263,20 +319,312 @@ function formatReverseAddressParts(result, latitude, longitude) {
   };
 }
 
+async function fetchPhotonNearbyDetails(latitude, longitude, signal) {
+  const url = `https://photon.komoot.io/reverse?lon=${encodeURIComponent(
+    longitude
+  )}&lat=${encodeURIComponent(latitude)}&lang=en&limit=6`;
+  const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+  if (!res.ok) return null;
+  const json = await res.json();
+  const features = Array.isArray(json?.features) ? json.features : [];
+  if (features.length === 0) return null;
+
+  let doorNo = '';
+  let street = '';
+  let area = '';
+  let landmark = '';
+  let city = '';
+  let state = '';
+  let postalCode = '';
+
+  for (const feat of features) {
+    const props = feat?.properties || {};
+    const coords = feat?.geometry?.coordinates;
+    const dist =
+      Array.isArray(coords) && coords.length >= 2
+        ? haversineMeters(latitude, longitude, Number(coords[1]), Number(coords[0]))
+        : 999;
+
+    if (!doorNo && props.housenumber && dist <= 65) {
+      doorNo = String(props.housenumber).trim();
+    }
+    if (!street && props.street && dist <= 180) {
+      street = pickPreferEnglish(props.street);
+    }
+    if (
+      !street &&
+      props.osm_key === 'highway' &&
+      props.name &&
+      dist <= 160
+    ) {
+      street = pickPreferEnglish(props.name);
+    }
+    if (
+      !landmark &&
+      props.name &&
+      props.osm_key !== 'highway' &&
+      props.osm_key !== 'boundary' &&
+      props.osm_key !== 'place' &&
+      dist <= 160
+    ) {
+      landmark = pickPreferEnglish(props.name);
+    }
+    if (!area && (props.district || props.locality || props.suburb)) {
+      area = pickPreferEnglish(props.district, props.locality, props.suburb);
+    }
+    if (!city && (props.city || props.county)) {
+      city = pickPreferEnglish(props.city, props.county);
+    }
+    if (!state && props.state) {
+      state = pickPreferEnglish(props.state);
+    }
+    if (!postalCode && props.postcode) {
+      postalCode = String(props.postcode).trim();
+    }
+  }
+
+  return { doorNo, street, area, landmark, city, state, postalCode };
+}
+
+async function fetchOverpassNearestStreetAndHouse(latitude, longitude, signal) {
+  const query = `[out:json][timeout:4];(way(around:140,${latitude},${longitude})["highway"]["name"];node(around:60,${latitude},${longitude})["addr:housenumber"];way(around:60,${latitude},${longitude})["addr:housenumber"];node(around:120,${latitude},${longitude})["name"]["amenity"];node(around:120,${latitude},${longitude})["name"]["shop"];);out center 8;`;
+  const res = await fetch('https://overpass-api.de/api/interpreter', {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    body: `data=${encodeURIComponent(query)}`,
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  const elements = Array.isArray(json?.elements) ? json.elements : [];
+  if (elements.length === 0) return null;
+
+  const withDistance = elements
+    .map((el) => {
+      const eLat = el.lat ?? el.center?.lat;
+      const eLng = el.lon ?? el.center?.lon;
+      const dist =
+        eLat != null && eLng != null ? haversineMeters(latitude, longitude, eLat, eLng) : 9999;
+      return { el, dist };
+    })
+    .sort((a, b) => a.dist - b.dist);
+
+  let doorNo = '';
+  let street = '';
+  let landmark = '';
+
+  for (const { el, dist } of withDistance) {
+    const tags = el.tags || {};
+    if (!doorNo && tags['addr:housenumber'] && dist <= 55) {
+      doorNo = String(tags['addr:housenumber']).trim();
+      if (!street && tags['addr:street']) {
+        street = pickPreferEnglish(tags['addr:street']);
+      }
+    }
+    if (!street && tags.highway) {
+      street = pickPreferEnglish(tags['name:en'], tags.int_name, tags.name);
+    }
+    if (!landmark && (tags.amenity || tags.shop)) {
+      landmark = pickPreferEnglish(tags['name:en'], tags.int_name, tags.name);
+    }
+  }
+
+  return { doorNo, street, landmark };
+}
+
+async function tryMapboxReverse(latitude, longitude, signal) {
+  const mapboxToken = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN?.trim();
+  if (!mapboxToken) return null;
+
+  const url = `https://api.mapbox.com/search/geocode/v6/reverse?longitude=${encodeURIComponent(
+    longitude
+  )}&latitude=${encodeURIComponent(latitude)}&language=en&limit=1&access_token=${encodeURIComponent(
+    mapboxToken
+  )}`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) return null;
+  const json = await res.json();
+  const feat = json?.features?.[0];
+  if (!feat) return null;
+  const props = feat.properties || {};
+  const ctx = props.context || {};
+
+  const doorNo = ctx.address?.address_number || '';
+  const street = ctx.street?.name || ctx.address?.street_name || '';
+  const area = ctx.neighborhood?.name || ctx.locality?.name || '';
+  const city = ctx.place?.name || ctx.district?.name || '';
+  const state = ctx.region?.name || '';
+  const postalCode = ctx.postcode?.name || '';
+  const country = ctx.country?.name || 'India';
+  const addressLine1 =
+    [doorNo, street].filter(Boolean).join(', ') || props.name || area || props.full_address || '';
+
+  return {
+    doorNo,
+    street,
+    building: '',
+    area,
+    landmark: '',
+    addressLine1,
+    addressLine2: area && area !== addressLine1 ? area : '',
+    city,
+    state,
+    postalCode,
+    country,
+    latitude: Number(latitude),
+    longitude: Number(longitude),
+    shortLabel: [doorNo ? `No. ${doorNo}` : '', street || area, city].filter(Boolean).join(', '),
+    displayName: props.full_address || addressLine1,
+  };
+}
+
 export async function reverseGeocodeCoordinates(latitude, longitude, { signal } = {}) {
-  const params = new URLSearchParams({
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+
+  // 1. High-precision Mapbox reverse geocoding if configured
+  try {
+    const mapboxResult = await tryMapboxReverse(lat, lng, signal);
+    if (mapboxResult && (mapboxResult.street || mapboxResult.doorNo)) {
+      return mapboxResult;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
+  // 2. Parallel Nominatim (hierarchy + English tags) + Photon (nearest streets, doors & POIs)
+  const nominatimParams = new URLSearchParams({
     format: 'jsonv2',
     addressdetails: '1',
+    namedetails: '1',
     zoom: '18',
     'accept-language': 'en',
-    lat: String(latitude),
-    lon: String(longitude),
+    lat: String(lat),
+    lon: String(lng),
   });
-  const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
-    signal,
-    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
-  });
-  if (!response.ok) throw new Error(`Location lookup failed with status ${response.status}`);
-  const result = await response.json();
-  return formatReverseAddressParts(result, Number(latitude), Number(longitude));
+
+  const [nomRes, photonRes] = await Promise.allSettled([
+    fetch(`https://nominatim.openstreetmap.org/reverse?${nominatimParams.toString()}`, {
+      signal,
+      headers: { Accept: 'application/json', 'Accept-Language': 'en' },
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`Nominatim ${r.status}`);
+      return formatNominatimParts(await r.json(), lat, lng);
+    }),
+    fetchPhotonNearbyDetails(lat, lng, signal),
+  ]);
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const base =
+    nomRes.status === 'fulfilled'
+      ? nomRes.value
+      : {
+          doorNo: '',
+          street: '',
+          building: '',
+          area: '',
+          landmark: '',
+          addressLine1: '',
+          addressLine2: '',
+          city: '',
+          state: '',
+          postalCode: '',
+          country: 'India',
+          latitude: lat,
+          longitude: lng,
+          shortLabel: '',
+          displayName: '',
+        };
+
+  const photon = photonRes.status === 'fulfilled' ? photonRes.value : null;
+
+  let doorNo = base.doorNo || photon?.doorNo || '';
+  let street = base.street || photon?.street || '';
+  let landmark = base.landmark || photon?.landmark || '';
+  const area = base.area || photon?.area || '';
+  const city = base.city || photon?.city || '';
+  const state = base.state || photon?.state || '';
+  const postalCode = base.postalCode || photon?.postalCode || '';
+
+  // 3. If still no street/door (e.g. inside an un-addressed colony plot), query nearest road/POI via Overpass
+  if (!street || (!doorNo && !landmark)) {
+    try {
+      const overpass = await fetchOverpassNearestStreetAndHouse(lat, lng, signal);
+      if (overpass) {
+        if (!doorNo && overpass.doorNo) doorNo = overpass.doorNo;
+        if (!street && overpass.street) street = overpass.street;
+        if (!landmark && overpass.landmark) landmark = overpass.landmark;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+    }
+  }
+
+  const streetOrArea = street || (area ? area : '');
+  const addressLine1 =
+    [doorNo, base.building && base.building !== streetOrArea ? base.building : '', streetOrArea]
+      .filter(Boolean)
+      .join(', ') || base.addressLine1;
+
+  const line2Parts = [
+    area && !addressLine1.toLowerCase().includes(area.toLowerCase()) ? area : '',
+    landmark && !addressLine1.toLowerCase().includes(landmark.toLowerCase())
+      ? `Near ${landmark}`
+      : '',
+  ].filter(Boolean);
+
+  const addressLine2 = line2Parts.join(' • ') || base.addressLine2;
+  const shortLabel =
+    [doorNo ? `No. ${doorNo}` : '', street || landmark || area, city]
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ') ||
+    base.displayName ||
+    'Pinned Spot';
+
+  return {
+    ...base,
+    doorNo,
+    street,
+    area,
+    landmark,
+    addressLine1,
+    addressLine2,
+    city,
+    state,
+    postalCode,
+    shortLabel,
+  };
+}
+
+export function composeAddressLine1(doorNo, streetLine) {
+  const door = String(doorNo || '').trim();
+  const street = String(streetLine || '').trim();
+  if (!door) return street;
+  if (!street) return door;
+  if (street.toLowerCase().startsWith(door.toLowerCase())) return street;
+  return `${door}, ${street}`;
+}
+
+export function applyPickedLocationToForm(current, picked) {
+  const streetPart =
+    [picked.street || '', !picked.street ? picked.area || '' : ''].filter(Boolean).join(', ') ||
+    picked.addressLine1 ||
+    current.addressLine1;
+
+  return {
+    ...current,
+    doorNo: current.doorNo ? current.doorNo : picked.doorNo || '',
+    addressLine1: streetPart,
+    addressLine2: picked.addressLine2 ?? current.addressLine2,
+    city: picked.city || current.city,
+    state: picked.state || current.state,
+    postalCode: picked.postalCode || current.postalCode,
+    country: picked.country || current.country || 'India',
+    latitude: picked.latitude,
+    longitude: picked.longitude,
+  };
 }
