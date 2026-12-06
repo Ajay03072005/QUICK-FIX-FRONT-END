@@ -79,10 +79,10 @@ export default function FindNearbyPage() {
     fetch(
       `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
         locationCenter.lat
-      )}&lon=${encodeURIComponent(locationCenter.lng)}&zoom=18&addressdetails=1`,
+      )}&lon=${encodeURIComponent(locationCenter.lng)}&zoom=18&addressdetails=1&accept-language=en`,
       {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', 'Accept-Language': 'en' },
       }
     )
       .then((response) => {

@@ -59,10 +59,11 @@ export async function geocodeAddress(address) {
       limit: '1',
       countrycodes: 'in',
       addressdetails: '1',
+      'accept-language': 'en',
       q: query,
     });
     const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Accept-Language': 'en' },
     });
     if (!response.ok) throw new Error(`Address lookup failed with status ${response.status}`);
     const result = (await response.json())[0];
@@ -89,6 +90,7 @@ export async function searchPlaceSuggestions(
     limit: String(limit),
     countrycodes: 'in',
     addressdetails: '1',
+    'accept-language': 'en',
     q: trimmed,
   });
 
@@ -102,7 +104,7 @@ export async function searchPlaceSuggestions(
 
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
     signal,
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
   });
   if (!response.ok) return [];
   const results = await response.json();
@@ -266,12 +268,13 @@ export async function reverseGeocodeCoordinates(latitude, longitude, { signal } 
     format: 'jsonv2',
     addressdetails: '1',
     zoom: '18',
+    'accept-language': 'en',
     lat: String(latitude),
     lon: String(longitude),
   });
   const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
     signal,
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
   });
   if (!response.ok) throw new Error(`Location lookup failed with status ${response.status}`);
   const result = await response.json();
