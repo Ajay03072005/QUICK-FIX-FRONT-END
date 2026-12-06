@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Phone,
@@ -8,15 +8,20 @@ import {
   CreditCard,
   FileText,
   CheckCircle2,
-  Navigation,
   Clock,
   ShieldCheck,
   AlertTriangle,
+  Crosshair,
+  ChevronUp,
+  ChevronDown,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import Header from '../../components/common/Header';
 import Footer from '../../components/common/Footer';
 import StatusTimeline from '../../components/booking/StatusTimeline';
 import StatusBadge from '../../components/common/StatusBadge';
+import StarRating from '../../components/common/StarRating';
 import PaymentStatusBadge from '../../components/payment/PaymentStatusBadge';
 import ReceiptModal from '../../components/payment/ReceiptModal';
 import LeafletMapComponent from '../../components/map/LeafletMapComponent';
@@ -26,6 +31,17 @@ import { useNotification } from '../../context/NotificationContext';
 import { trackingApi } from '../../api/trackingApi';
 import { useTrackingSocket } from '../../hooks/useTrackingSocket';
 import { useAuth } from '../../context/AuthContext';
+import { fetchRoadRoute, formatEtaText, haversineMeters } from '../../utils/routingService';
+
+const STALE_THRESHOLD_MS = 45000;
+const TERMINAL_STATUSES = [
+  'COMPLETED',
+  'CUSTOMER_CANCELLED',
+  'PROVIDER_CANCELLED',
+  'CANCELLED',
+  'PROVIDER_REJECTED',
+  'REJECTED',
+];
 
 export default function BookingTrackingPage() {
   const { uniqueId } = useParams();
@@ -37,9 +53,44 @@ export default function BookingTrackingPage() {
   const [showReceipt, setShowReceipt] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [providerLocation, setProviderLocation] = useState(null);
+  const [breadcrumb, setBreadcrumb] = useState([]);
+  const [roadRoute, setRoadRoute] = useState(null);
   const [trackingError, setTrackingError] = useState('');
+  const [recenterKey, setRecenterKey] = useState(0);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+
+  const lastRouteOriginRef = useRef({ lat: null, lng: null, timeMs: 0 });
   const { token } = useAuth();
   const { showToast } = useNotification();
+
+  const resolvedBookingId = booking?.bookingUniqueId || uniqueId;
+
+  const fetchLatestTrackingState = useCallback(async () => {
+    if (!resolvedBookingId) return;
+    try {
+      const [latest, hist] = await Promise.all([
+        trackingApi.getLatest(resolvedBookingId).catch(() => null),
+        trackingApi.getHistory(resolvedBookingId).catch(() => []),
+      ]);
+      if (latest) {
+        setProviderLocation(latest);
+        if (latest.bookingStatus) {
+          setBooking((prev) => (prev ? { ...prev, status: latest.bookingStatus } : prev));
+        }
+        setTrackingError('');
+      }
+      if (Array.isArray(hist) && hist.length >= 2) {
+        const ordered = [...hist]
+          .reverse()
+          .filter((p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+          .map((p) => [Number(p.lat), Number(p.lng)]);
+        setBreadcrumb(ordered);
+      }
+    } catch {
+      setTrackingError('Unable to fetch latest location.');
+    }
+  }, [resolvedBookingId]);
 
   const fetchBookingDetails = useCallback(() => {
     bookingApi
@@ -55,29 +106,81 @@ export default function BookingTrackingPage() {
     fetchBookingDetails();
   }, [fetchBookingDetails]);
 
-  const handleLocation = useCallback((location) => {
-    setProviderLocation({
-      ...location,
-      lat: location.lat ?? location.latitude,
-      lng: location.lng ?? location.longitude,
-    });
-    setTrackingError('');
-  }, []);
-
-  const { connectionState } = useTrackingSocket({
-    bookingUniqueId: booking?.bookingUniqueId || uniqueId,
-    token,
-    onLocation: handleLocation,
-    enabled: Boolean(booking?.providerUniqueId) && booking?.status === 'PROVIDER_EN_ROUTE',
-  });
-
   useEffect(() => {
     if (!booking?.bookingUniqueId || !booking?.providerUniqueId) return;
-    trackingApi
-      .getLatest(booking.bookingUniqueId)
-      .then(setProviderLocation)
-      .catch(() => setTrackingError('Waiting for live technician GPS broadcast.'));
-  }, [booking?.bookingUniqueId, booking?.providerUniqueId]);
+    fetchLatestTrackingState();
+  }, [booking?.bookingUniqueId, booking?.providerUniqueId, fetchLatestTrackingState]);
+
+  const handleTrackingEvent = useCallback((event) => {
+    if (!event) return;
+    if (event.bookingStatus) {
+      setBooking((prev) => (prev ? { ...prev, status: event.bookingStatus } : prev));
+    }
+    if (Number.isFinite(Number(event.latitude)) && Number.isFinite(Number(event.longitude))) {
+      const normalized = {
+        ...event,
+        lat: Number(event.latitude),
+        lng: Number(event.longitude),
+      };
+      setProviderLocation(normalized);
+      setTrackingError('');
+      setBreadcrumb((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last[0] === normalized.lat && last[1] === normalized.lng) return prev;
+        return [...prev.slice(-99), [normalized.lat, normalized.lng]];
+      });
+    }
+  }, []);
+
+  const handleReconnect = useCallback(() => {
+    fetchBookingDetails();
+    fetchLatestTrackingState();
+  }, [fetchBookingDetails, fetchLatestTrackingState]);
+
+  const isBookingTerminal = TERMINAL_STATUSES.includes(String(booking?.status || '').toUpperCase());
+
+  const { connectionState, reconnect } = useTrackingSocket({
+    bookingUniqueId: resolvedBookingId,
+    token,
+    onLocation: handleTrackingEvent,
+    onReconnect: handleReconnect,
+    enabled: Boolean(resolvedBookingId) && Boolean(booking?.providerUniqueId) && !isBookingTerminal,
+  });
+
+  // Periodic 1s clock tick to compute live "Xs ago" and stale state accurately
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTickMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Recalculate street road route & ETA cleanly without hammering routing API
+  useEffect(() => {
+    const pLat = providerLocation?.lat ?? booking?.providerLatitude;
+    const pLng = providerLocation?.lng ?? booking?.providerLongitude;
+    const cLat = booking?.latitude;
+    const cLng = booking?.longitude;
+    if (!Number.isFinite(Number(pLat)) || !Number.isFinite(Number(pLng))) return;
+    if (!Number.isFinite(Number(cLat)) || !Number.isFinite(Number(cLng))) return;
+
+    const now = Date.now();
+    const prevOrigin = lastRouteOriginRef.current;
+    const moved =
+      prevOrigin.lat != null && prevOrigin.lng != null
+        ? haversineMeters(prevOrigin.lat, prevOrigin.lng, Number(pLat), Number(pLng))
+        : Infinity;
+
+    if (prevOrigin.lat != null && moved < 80 && now - prevOrigin.timeMs < 25000) {
+      return;
+    }
+
+    lastRouteOriginRef.current = { lat: Number(pLat), lng: Number(pLng), timeMs: now };
+    fetchRoadRoute(
+      { lat: Number(pLat), lng: Number(pLng) },
+      { lat: Number(cLat), lng: Number(cLng) }
+    ).then((routeInfo) => {
+      if (routeInfo) setRoadRoute(routeInfo);
+    });
+  }, [providerLocation?.lat, providerLocation?.lng, booking?.providerLatitude, booking?.providerLongitude, booking?.latitude, booking?.longitude]);
 
   const canModifyProvider = ['PENDING', 'PROVIDER_SELECTED', 'WAITING_FOR_PROVIDER'].includes(
     booking?.status
@@ -115,7 +218,7 @@ export default function BookingTrackingPage() {
       const updated = await bookingApi.selectProviderForBooking(booking.bookingUniqueId, providerUniqueId);
       setBooking(updated);
       setChangingProvider(false);
-      showToast('Provider updated. Your new provider will review the request.', 'success');
+      showToast('Provider changed cleanly.', 'success');
     } catch {
       showToast('Provider could not be changed after acceptance.', 'error');
     } finally {
@@ -129,7 +232,7 @@ export default function BookingTrackingPage() {
         <Header />
         <div className="container mx-auto px-4 py-24 text-center flex-1 flex flex-col justify-center items-center space-y-3">
           <div className="w-10 h-10 border-4 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-[#64748B]">Loading live booking telemetry...</p>
+          <p className="text-sm font-semibold text-[#64748B]">Loading live Rapido-style tracking...</p>
         </div>
         <Footer />
       </div>
@@ -142,328 +245,384 @@ export default function BookingTrackingPage() {
     name: booking.customerAddress || 'Service Location',
   };
 
-  const hasLiveRoute =
-    providerLocation?.lat != null &&
-    providerLocation?.lng != null &&
-    Number.isFinite(Number(providerLocation.lat)) &&
-    Number.isFinite(Number(providerLocation.lng));
+  const isTravelActive =
+    booking.status === 'PROVIDER_EN_ROUTE' || booking.status === 'PROVIDER_NEARBY';
 
-  const routeCoords = hasLiveRoute
-    ? [
-        [Number(providerLocation.lat), Number(providerLocation.lng)],
-        [customerCoords.lat, customerCoords.lng],
-      ]
+  const lastReceivedEpoch = providerLocation?.receivedAtEpochMs
+    ? Number(providerLocation.receivedAtEpochMs)
+    : providerLocation?.receivedAt
+    ? new Date(providerLocation.receivedAt).getTime()
     : null;
 
-  const estDistance = Number(booking.distanceKm || 2.5);
-  const estEtaMins =
-    booking.status === 'PROVIDER_EN_ROUTE'
-      ? Math.max(5, Math.round(estDistance * 3.5))
-      : booking.status === 'IN_PROGRESS'
+  const secondsSinceUpdate =
+    lastReceivedEpoch != null ? Math.max(0, Math.round((nowTickMs - lastReceivedEpoch) / 1000)) : null;
+
+  const isStaleSignal =
+    Boolean(providerLocation?.stale) ||
+    (isTravelActive && lastReceivedEpoch != null && nowTickMs - lastReceivedEpoch > STALE_THRESHOLD_MS);
+
+  const liveDistanceKm =
+    roadRoute?.distanceKm ??
+    providerLocation?.distanceRemainingKm ??
+    (booking.distanceKm != null ? Number(booking.distanceKm) : null);
+
+  const liveEtaSeconds =
+    booking.status === 'PROVIDER_ARRIVED' || booking.status === 'IN_PROGRESS' || booking.status === 'COMPLETED'
       ? 0
-      : Math.max(12, Math.round(estDistance * 4));
+      : roadRoute?.durationSeconds ?? providerLocation?.etaSeconds ?? null;
+
+  const markerLocation =
+    providerLocation?.lat != null && providerLocation?.lng != null
+      ? providerLocation
+      : booking.providerLatitude != null && booking.providerLongitude != null
+      ? { lat: Number(booking.providerLatitude), lng: Number(booking.providerLongitude) }
+      : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
       <Header />
 
-      <main className="container mx-auto px-4 lg:px-8 py-6 flex-1 space-y-6 animate-fadeIn">
-        {/* Top Action Bar */}
-        <div className="flex items-center justify-between gap-4">
+      {/* RAPIDO-STYLE MAP-FIRST WORKSPACE */}
+      <main className="flex-1 container mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 max-w-7xl animate-fadeIn">
+        {/* Top Breadcrumb + Connection Status */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to="/customer/bookings"
             className="inline-flex items-center gap-1.5 text-xs font-bold text-[#64748B] hover:text-[#2563EB] transition"
           >
-            <ArrowLeft className="w-4 h-4" /> Back to My Bookings
+            <ArrowLeft className="w-4 h-4" /> My Bookings
           </Link>
 
-          <button
-            type="button"
-            onClick={fetchBookingDetails}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-[#0F172A] rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-[#2563EB]" /> Refresh Status
-          </button>
-        </div>
-
-        {/* Hero Tracker Card */}
-        <div className="bg-[#14213D] text-white p-6 sm:p-7 rounded-2xl shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative overflow-hidden">
-          <div className="absolute -right-16 -top-16 w-60 h-60 rounded-full bg-[#2563EB]/20 blur-3xl pointer-events-none" />
-          <div className="space-y-2 relative z-10">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-[#F59E0B] uppercase tracking-wider">
-                <Navigation className="w-3 h-3" /> Live Tracking
-              </span>
-              <StatusBadge status={booking.status} />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {booking.serviceName || 'Home Service'}
-            </h1>
-            <p className="text-xs text-slate-300 font-mono">
-              Ref: {booking.bookingUniqueId || uniqueId} • {booking.bookingDate} at {booking.bookingTime}
-            </p>
-          </div>
-
-          {/* Assigned Provider Floating Card */}
-          <div className="bg-white/10 border border-white/15 rounded-2xl p-4 backdrop-blur-md flex items-center justify-between gap-4 relative z-10 min-w-[260px]">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-[#2563EB] text-white flex items-center justify-center font-extrabold text-base shrink-0">
-                {(booking.providerName || 'Q').charAt(0).toUpperCase()}
-              </div>
-              <div className="min-w-0">
-                <span className="block text-[10px] font-bold uppercase text-slate-400">Assigned Technician</span>
-                <h2 className="text-sm font-extrabold text-white truncate">
-                  {booking.providerName || 'Quick-Fix Partner'}
-                </h2>
-                <span className="text-[11px] text-[#60A5FA] font-semibold">
-                  {booking.status === 'IN_PROGRESS'
-                    ? 'On-site working'
-                    : booking.status === 'COMPLETED'
-                    ? 'Job finished'
-                    : `Est. ETA ~${estEtaMins} min`}
+          <div className="flex items-center gap-2">
+            {!isBookingTerminal && (
+              <button
+                type="button"
+                onClick={reconnect}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border transition ${
+                  connectionState === 'connected' && !isStaleSignal
+                    ? 'bg-emerald-50 text-[#16A34A] border-emerald-200'
+                    : connectionState === 'reconnecting'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-slate-100 text-[#64748B] border-slate-200'
+                }`}
+              >
+                {connectionState === 'connected' ? (
+                  <Wifi className="w-3 h-3" />
+                ) : (
+                  <WifiOff className="w-3 h-3" />
+                )}
+                <span>
+                  {connectionState === 'connected' && !isStaleSignal
+                    ? 'Live Connected'
+                    : connectionState === 'reconnecting'
+                    ? 'Reconnecting...'
+                    : isStaleSignal
+                    ? 'Waiting for GPS'
+                    : 'Connected'}
                 </span>
-              </div>
-            </div>
+              </button>
+            )}
 
-            <a
-              href={`tel:${booking.providerPhone || '+919876543210'}`}
-              className="p-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-md transition shrink-0"
-              title="Call Technician"
-            >
-              <Phone className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-
-        {/* Payment Banner */}
-        {booking.paymentStatus === 'PAID' || booking.paymentStatus === 'SUCCESS' ? (
-          <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 bg-white text-[#16A34A] border border-emerald-200 rounded-xl flex items-center justify-center shrink-0">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-extrabold text-[#0F172A]">Payment Verified</h2>
-                  <PaymentStatusBadge status="PAID" />
-                </div>
-                <p className="text-xs text-[#16A34A] font-medium mt-0.5 tabular-nums">
-                  Total Paid: ₹{(booking.totalPrice || booking.totalAmount || 0).toFixed(2)}
-                </p>
-              </div>
-            </div>
             <button
               type="button"
-              onClick={() => setShowReceipt(true)}
-              className="px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-2 shrink-0"
+              onClick={handleReconnect}
+              className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-[#0F172A] rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
             >
-              <FileText className="w-4 h-4" /> View Verified Receipt
+              <RefreshCw className="w-3.5 h-3.5 text-[#2563EB]" /> Sync
             </button>
-          </section>
-        ) : booking.status === 'COMPLETED' ? (
-          <section className="rounded-2xl border border-blue-200 bg-blue-50/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 bg-white text-[#2563EB] border border-blue-200 rounded-xl flex items-center justify-center shrink-0">
-                <CreditCard className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-extrabold text-[#0F172A]">Service Completed — Settlement Ready</h2>
-                  <PaymentStatusBadge status="PENDING" />
-                </div>
-                <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
-                  Total amount due: ₹{(booking.totalPrice || booking.totalAmount || 0).toFixed(2)}
-                </p>
-              </div>
-            </div>
-            <Link
-              to={`/customer/payment/${booking.bookingUniqueId || uniqueId}`}
-              className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-2 shrink-0"
-            >
-              <CreditCard className="w-4 h-4" /> Proceed to Payment
-            </Link>
-          </section>
-        ) : null}
+          </div>
+        </div>
 
-        {/* Pre-Acceptance Actions */}
-        {canModifyProvider && (
-          <section className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <Clock className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
-              <div>
-                <h2 className="text-sm font-extrabold text-[#0F172A]">Awaiting Technician Acceptance</h2>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  You can switch to another nearby technician or cancel this request anytime before confirmation.
-                </p>
+        {/* Main Split / Mobile Stack */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Primary Full-Focus Map Canvas (7 cols desktop / Top Full-Screen Mobile) */}
+          <div className="lg:col-span-7 relative">
+            {/* Top Floating Telemetry HUD over Map */}
+            <div className="mb-3 bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <StatusBadge status={booking.status} />
+                {isTravelActive && (
+                  <span className="text-xs font-bold text-[#14213D] tabular-nums">
+                    {liveDistanceKm != null ? `${Number(liveDistanceKm).toFixed(1)} km away` : 'Calculating distance...'}
+                  </span>
+                )}
               </div>
-            </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleOpenProviderChange}
-                disabled={updating}
-                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#2563EB] hover:bg-blue-50 transition"
-              >
-                Switch Provider
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmCancelOpen(true)}
-                disabled={updating}
-                className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold transition"
-              >
-                Cancel Request
-              </button>
-            </div>
-          </section>
-        )}
 
-        {changingProvider && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 animate-fadeIn">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-extrabold text-[#0F172A] text-sm">Select Alternative Technician</h2>
-                <p className="text-xs text-[#64748B]">Instant switch before acceptance</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setChangingProvider(false)}
-                className="text-xs font-bold text-[#64748B] hover:text-[#0F172A]"
-              >
-                Close
-              </button>
-            </div>
-            {providers.length === 0 ? (
-              <p className="text-xs text-[#64748B]">No alternative providers available nearby right now.</p>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {providers.map((provider) => (
-                  <button
-                    type="button"
-                    key={provider.providerUniqueId}
-                    disabled={updating}
-                    onClick={() => handleChangeProvider(provider.providerUniqueId)}
-                    className="rounded-xl border border-slate-200 p-4 text-left hover:border-[#2563EB] hover:bg-blue-50/40 transition flex items-center justify-between"
+              <div className="flex items-center gap-3 text-xs">
+                {isTravelActive && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 text-[#2563EB] font-extrabold tabular-nums">
+                    <Clock className="w-3.5 h-3.5" /> ETA: {formatEtaText(liveEtaSeconds)}
+                  </span>
+                )}
+
+                {secondsSinceUpdate != null && isTravelActive && (
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      isStaleSignal ? 'text-[#F59E0B]' : 'text-[#64748B]'
+                    }`}
                   >
-                    <div>
-                      <span className="block font-extrabold text-sm text-[#0F172A]">
-                        {provider.providerName || provider.name}
-                      </span>
-                      <span className="mt-1 block text-xs text-[#64748B]">
-                        {provider.distance} km away
-                      </span>
-                    </div>
-                    <span className="text-sm font-extrabold text-[#2563EB] tabular-nums">
-                      ₹{provider.totalAmount}
-                    </span>
-                  </button>
-                ))}
+                    {isStaleSignal ? `Signal paused (${secondsSinceUpdate}s ago)` : `Updated ${secondsSinceUpdate}s ago`}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setRecenterKey((k) => k + 1)}
+                  className="p-1.5 rounded-xl bg-[#F8FAFC] hover:bg-slate-200 border border-slate-200 text-[#14213D]"
+                  title="Recenter Map"
+                >
+                  <Crosshair className="w-4 h-4 text-[#2563EB]" />
+                </button>
+              </div>
+            </div>
+
+            {isTravelActive && (trackingError || isStaleSignal) && (
+              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                <span>
+                  {trackingError ||
+                    'Technician GPS signal is temporarily stale (phone may be in background or low reception). Showing last verified position.'}
+                </span>
               </div>
             )}
-          </section>
-        )}
 
-        {/* Map-Focused Tracking Grid (Uber / Rapido Inspired) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Primary Map Focus (7 Cols) */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-[#2563EB]" />
-                  <h3 className="font-extrabold text-[#0F172A] text-sm">Live Route & Arrival Map</h3>
-                </div>
-                <div className="flex items-center gap-2 text-xs">
-                  {booking.status === 'PROVIDER_EN_ROUTE' && (
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                        connectionState === 'connected' && !providerLocation?.stale
-                          ? 'bg-emerald-50 text-[#16A34A] border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
-                    >
-                      {connectionState === 'connected' && !providerLocation?.stale
-                        ? '● Live GPS Stream'
-                        : 'Connecting GPS...'}
-                    </span>
-                  )}
-                  <span className="text-xs font-bold text-[#14213D] bg-[#F8FAFC] border border-slate-200 px-2.5 py-0.5 rounded-full tabular-nums">
-                    {estDistance.toFixed(1)} km
-                  </span>
-                </div>
+            <LeafletMapComponent
+              customerLocation={customerCoords}
+              providerLocation={markerLocation}
+              route={roadRoute?.coordinates || null}
+              breadcrumb={breadcrumb}
+              recenterKey={recenterKey}
+              height="520px"
+            />
+
+            {roadRoute && (
+              <div className="mt-2 flex items-center justify-between px-2 text-[11px] text-[#64748B]">
+                <span>
+                  Route source:{' '}
+                  <strong className="text-[#0F172A]">
+                    {roadRoute.source === 'osrm'
+                      ? 'OpenStreetMap Driving Route'
+                      : roadRoute.source === 'mapbox'
+                      ? 'Mapbox Directions'
+                      : 'Estimated Proximity Path'}
+                  </strong>
+                </span>
+                <span className="tabular-nums">
+                  {roadRoute.distanceKm} km • {formatEtaText(roadRoute.durationSeconds)}
+                </span>
               </div>
-
-              {trackingError && booking.status === 'PROVIDER_EN_ROUTE' && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  {trackingError}
-                </p>
-              )}
-
-              <LeafletMapComponent
-                customerLocation={customerCoords}
-                providerLocation={providerLocation}
-                route={routeCoords}
-                providers={[]}
-                height="460px"
-              />
-
-              {/* Bottom Telemetry Strip */}
-              <div className="grid grid-cols-3 gap-3 bg-[#F8FAFC] p-3.5 rounded-xl border border-slate-200/70 text-xs">
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-[#64748B] block">Service Location</span>
-                  <span className="font-bold text-[#0F172A] truncate block">{customerCoords.name}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-[#64748B] block">Estimated Arrival</span>
-                  <span className="font-extrabold text-[#2563EB] tabular-nums">
-                    {estEtaMins === 0 ? 'On-site' : `~${estEtaMins} mins`}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-[#64748B] block">Total Fare</span>
-                  <span className="font-extrabold text-[#14213D] tabular-nums">
-                    ₹{(booking.totalPrice || booking.totalAmount || 0).toFixed(0)}
-                  </span>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
-          {/* Right Timeline & Safety (5 Cols) */}
-          <div className="lg:col-span-5 space-y-5">
-            <StatusTimeline currentStatus={booking.status} history={booking.statusHistory || []} />
+          {/* Rapido-Style Expandable Provider Bottom Sheet / Desktop Dock (5 cols) */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Bottom Sheet Card */}
+            <div className="bg-white rounded-3xl border border-slate-200/90 shadow-lg overflow-hidden">
+              {/* Mobile drag handle header */}
+              <button
+                type="button"
+                onClick={() => setSheetExpanded((v) => !v)}
+                className="w-full pt-2.5 pb-1 flex flex-col items-center lg:hidden"
+                aria-label="Toggle tracking details"
+              >
+                <span className="w-10 h-1 rounded-full bg-slate-300 mb-1" />
+              </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 space-y-3 text-xs">
-              <div className="flex items-center gap-2 font-extrabold text-[#0F172A]">
-                <ShieldCheck className="w-4 h-4 text-[#16A34A]" /> Safety & Support Guarantee
+              {/* Sheet Core Summary */}
+              <div className="p-5 sm:p-6 bg-[#14213D] text-white space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#F59E0B]">
+                      {booking.serviceName || 'Home Service'}
+                    </span>
+                    <h1 className="text-lg sm:text-xl font-extrabold mt-0.5">
+                      {booking.status === 'PROVIDER_ARRIVED'
+                        ? 'Technician has arrived at your doorstep'
+                        : booking.status === 'PROVIDER_NEARBY'
+                        ? 'Technician is just around the corner'
+                        : booking.status === 'PROVIDER_EN_ROUTE'
+                        ? `Arriving in ${formatEtaText(liveEtaSeconds)}`
+                        : booking.status === 'IN_PROGRESS'
+                        ? 'Service work in progress'
+                        : booking.status === 'COMPLETED'
+                        ? 'Service completed'
+                        : 'Booking confirmed & preparing'}
+                    </h1>
+                    <p className="text-[11px] text-slate-300 font-mono mt-0.5">
+                      Booking #{resolvedBookingId} • {booking.bookingDate} at {booking.bookingTime}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSheetExpanded((v) => !v)}
+                    className="lg:hidden p-2 rounded-xl bg-white/10 text-white shrink-0"
+                  >
+                    {sheetExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {/* Provider Card Row */}
+                <div className="bg-white/10 border border-white/15 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 rounded-xl bg-[#2563EB] text-white flex items-center justify-center text-lg font-extrabold shrink-0">
+                      {(booking.providerName || 'Q').charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="text-sm font-extrabold text-white truncate">
+                          {booking.providerName || 'Quick-Fix Specialist'}
+                        </h2>
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                      </div>
+                      <div className="mt-0.5">
+                        <StarRating rating={booking.providerRating || 4.8} />
+                      </div>
+                      {liveDistanceKm != null && (
+                        <p className="text-[11px] text-[#F59E0B] font-bold mt-0.5 tabular-nums">
+                          {Number(liveDistanceKm).toFixed(1)} km away •{' '}
+                          {isTravelActive ? formatEtaText(liveEtaSeconds) : booking.status}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <a
+                    href={`tel:${booking.providerPhone || '+919876543210'}`}
+                    className="p-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-md transition shrink-0"
+                    title="Call Provider"
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                </div>
               </div>
-              <p className="text-[#64748B] leading-relaxed">
-                Verify technician ID on arrival. Need urgent booking assistance? Contact Quick-Fix Help Desk from the footer or raise a ticket.
-              </p>
+
+              {/* Payment Banner Inside Sheet */}
+              <div className="p-5 sm:p-6 space-y-5">
+                {booking.paymentStatus === 'PAID' || booking.paymentStatus === 'SUCCESS' ? (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
+                      <div>
+                        <PaymentStatusBadge status="PAID" />
+                        <p className="text-xs font-bold text-[#0F172A] mt-1 tabular-nums">
+                          ₹{(booking.totalPrice || booking.totalAmount || 0).toFixed(2)} paid
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowReceipt(true)}
+                      className="px-3.5 py-2 rounded-xl bg-[#16A34A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> Receipt
+                    </button>
+                  </div>
+                ) : booking.status === 'COMPLETED' ? (
+                  <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-extrabold text-[#0F172A] block">
+                        Payment Due: ₹{(booking.totalPrice || booking.totalAmount || 0).toFixed(2)}
+                      </span>
+                      <span className="text-[11px] text-[#64748B]">Pay online or directly to provider</span>
+                    </div>
+                    <Link
+                      to={`/customer/payment/${resolvedBookingId}`}
+                      className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" /> Pay Now
+                    </Link>
+                  </div>
+                ) : null}
+
+                {canModifyProvider && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+                    <p className="text-xs font-semibold text-amber-900">
+                      Waiting for provider confirmation. You can switch provider or cancel anytime before acceptance.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenProviderChange}
+                        disabled={updating}
+                        className="flex-1 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-[#2563EB]"
+                      >
+                        Switch Provider
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelOpen(true)}
+                        disabled={updating}
+                        className="flex-1 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-bold"
+                      >
+                        Cancel Booking
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {changingProvider && (
+                  <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-extrabold text-[#0F172A]">Choose Alternative Provider</span>
+                      <button
+                        type="button"
+                        onClick={() => setChangingProvider(false)}
+                        className="font-bold text-[#64748B]"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {providers.map((p) => (
+                      <button
+                        type="button"
+                        key={p.providerUniqueId}
+                        disabled={updating}
+                        onClick={() => handleChangeProvider(p.providerUniqueId)}
+                        className="w-full rounded-xl bg-white border border-slate-200 p-3 text-left flex justify-between text-xs hover:border-[#2563EB]"
+                      >
+                        <span className="font-bold text-[#0F172A]">{p.providerName || p.name}</span>
+                        <span className="font-bold text-[#2563EB] tabular-nums">
+                          {p.distance} km • ₹{p.totalAmount}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Address & Expandable Timeline */}
+                <div className={`${sheetExpanded ? 'block' : 'hidden lg:block'} space-y-4`}>
+                  <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/70 flex items-start gap-2.5 text-xs">
+                    <MapPin className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold text-[#0F172A] block">Service Address</span>
+                      <span className="text-[#64748B]">{customerCoords.name}</span>
+                    </div>
+                  </div>
+
+                  <StatusTimeline currentStatus={booking.status} history={booking.statusHistory || []} />
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Cancel Confirmation Modal */}
+      {/* Cancel Modal */}
       <Modal
         open={confirmCancelOpen}
         onClose={() => setConfirmCancelOpen(false)}
         title="Cancel Booking Request?"
-        subtitle="Confirm cancellation before the provider accepts"
       >
-        <div className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
-            <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-            <span>
-              Cancelling will release booking <strong>#{booking.bookingUniqueId}</strong> immediately.
-            </span>
-          </div>
+        <div className="space-y-4 text-xs">
+          <p className="text-[#64748B]">
+            Are you sure you want to cancel booking <strong>#{resolvedBookingId}</strong>?
+          </p>
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setConfirmCancelOpen(false)}
-              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#64748B]"
+              className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-[#64748B]"
             >
               Keep Booking
             </button>
@@ -471,19 +630,16 @@ export default function BookingTrackingPage() {
               type="button"
               onClick={handleCancelBooking}
               disabled={updating}
-              className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold disabled:opacity-50"
+              className="px-4 py-2 rounded-xl bg-[#DC2626] text-white font-bold"
             >
-              {updating ? 'Cancelling...' : 'Confirm Cancellation'}
+              {updating ? 'Cancelling...' : 'Confirm Cancel'}
             </button>
           </div>
         </div>
       </Modal>
 
       {showReceipt && (
-        <ReceiptModal
-          bookingUniqueId={booking.bookingUniqueId || uniqueId}
-          onClose={() => setShowReceipt(false)}
-        />
+        <ReceiptModal bookingUniqueId={resolvedBookingId} onClose={() => setShowReceipt(false)} />
       )}
 
       <Footer />

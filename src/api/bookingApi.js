@@ -109,6 +109,16 @@ export const bookingApi = {
     return normalizeBooking(res.data);
   },
 
+  markNearby: async (bookingUniqueId) => {
+    const res = await axiosInstance.put(`/bookings/${bookingUniqueId}/nearby`);
+    return normalizeBooking(res.data);
+  },
+
+  markArrived: async (bookingUniqueId) => {
+    const res = await axiosInstance.put(`/bookings/${bookingUniqueId}/arrived`);
+    return normalizeBooking(res.data);
+  },
+
   completeBooking: async (bookingUniqueId) => {
     const res = await axiosInstance.put(`/bookings/${bookingUniqueId}/complete`);
     return normalizeBooking(res.data);

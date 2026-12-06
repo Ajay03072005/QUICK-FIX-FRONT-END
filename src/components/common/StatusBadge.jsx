@@ -6,6 +6,7 @@ import {
   Wrench,
   XCircle,
   AlertCircle,
+  MapPin,
 } from 'lucide-react';
 
 export default function StatusBadge({ status }) {
@@ -43,25 +44,37 @@ export default function StatusBadge({ status }) {
       Icon: CheckCircle2,
     },
     CONFIRMED: {
-      label: 'Confirmed',
+      label: 'Booking Confirmed',
       bg: 'bg-blue-50 text-[#2563EB] border-blue-200',
       dot: 'bg-[#2563EB]',
       Icon: CheckCircle2,
     },
     PROVIDER_EN_ROUTE: {
       label: 'On the Way',
-      bg: 'bg-[#14213D]/8 text-[#14213D] border-[#14213D]/20',
+      bg: 'bg-[#14213D]/10 text-[#14213D] border-[#14213D]/25',
       dot: 'bg-[#2563EB]',
       Icon: Navigation,
     },
+    PROVIDER_NEARBY: {
+      label: 'Provider Nearby',
+      bg: 'bg-amber-50 text-amber-900 border-amber-300',
+      dot: 'bg-[#F59E0B]',
+      Icon: MapPin,
+    },
+    PROVIDER_ARRIVED: {
+      label: 'Provider Arrived',
+      bg: 'bg-emerald-50 text-[#16A34A] border-emerald-200',
+      dot: 'bg-[#16A34A]',
+      Icon: CheckCircle2,
+    },
     IN_PROGRESS: {
-      label: 'In Progress',
+      label: 'Service Started',
       bg: 'bg-blue-50 text-[#14213D] border-blue-300',
       dot: 'bg-[#2563EB]',
       Icon: Wrench,
     },
     COMPLETED: {
-      label: 'Completed',
+      label: 'Service Completed',
       bg: 'bg-emerald-50 text-[#16A34A] border-emerald-200',
       dot: 'bg-[#16A34A]',
       Icon: CheckCircle2,
@@ -78,10 +91,28 @@ export default function StatusBadge({ status }) {
       dot: 'bg-[#DC2626]',
       Icon: XCircle,
     },
+    PROVIDER_REJECTED: {
+      label: 'Declined',
+      bg: 'bg-red-50 text-[#DC2626] border-red-200',
+      dot: 'bg-[#DC2626]',
+      Icon: XCircle,
+    },
     CANCELLED: {
       label: 'Cancelled',
       bg: 'bg-slate-100 text-[#64748B] border-slate-200',
       dot: 'bg-[#64748B]',
+      Icon: XCircle,
+    },
+    CUSTOMER_CANCELLED: {
+      label: 'Cancelled',
+      bg: 'bg-slate-100 text-[#64748B] border-slate-200',
+      dot: 'bg-[#64748B]',
+      Icon: XCircle,
+    },
+    PROVIDER_CANCELLED: {
+      label: 'Cancelled by Pro',
+      bg: 'bg-red-50 text-[#DC2626] border-red-200',
+      dot: 'bg-[#DC2626]',
       Icon: XCircle,
     },
     APPROVED: {
