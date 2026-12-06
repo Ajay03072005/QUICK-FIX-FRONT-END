@@ -1,8 +1,51 @@
+const LAST_PIN_STORAGE_KEY = 'quickfix_last_confirmed_pin';
+
 const normalizeAddressText = (raw) =>
   String(raw || '')
     .trim()
     .replace(/\bTamilnadu\b/gi, 'Tamil Nadu')
     .replace(/\bTuticorin\b/gi, 'Thoothukudi');
+
+export function getLastConfirmedLocation() {
+  try {
+    const raw = localStorage.getItem(LAST_PIN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const lat = Number(parsed?.latitude);
+    const lng = Number(parsed?.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      return { ...parsed, latitude: lat, longitude: lng };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function saveLastConfirmedLocation(details) {
+  try {
+    const lat = Number(details?.latitude);
+    const lng = Number(details?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
+    localStorage.setItem(
+      LAST_PIN_STORAGE_KEY,
+      JSON.stringify({
+        latitude: lat,
+        longitude: lng,
+        shortLabel: details.shortLabel || '',
+        city: details.city || '',
+        state: details.state || '',
+        updatedAt: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function distanceKmBetween(lat1, lon1, lat2, lon2) {
+  return haversineMeters(lat1, lon1, lat2, lon2) / 1000;
+}
 
 const isAsciiLatin = (val) => Boolean(val && /^[\u0020-\u007E]+$/.test(String(val).trim()));
 
@@ -102,10 +145,10 @@ export async function geocodeAddress(address) {
 
 export async function searchPlaceSuggestions(
   query,
-  { nearLat = null, nearLng = null, limit = 5, signal } = {}
+  { nearLat = null, nearLng = null, limit = 6, signal } = {}
 ) {
   const trimmed = normalizeAddressText(query);
-  if (!trimmed || trimmed.length < 3) return [];
+  if (!trimmed || trimmed.length < 2) return [];
 
   const params = new URLSearchParams({
     format: 'jsonv2',
@@ -125,31 +168,114 @@ export async function searchPlaceSuggestions(
     params.set('bounded', '0');
   }
 
-  const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-    signal,
-    headers: { Accept: 'application/json', 'Accept-Language': 'en' },
-  });
-  if (!response.ok) return [];
-  const results = await response.json();
-  if (!Array.isArray(results)) return [];
+  const photonUrl = new URL('https://photon.komoot.io/api/');
+  photonUrl.searchParams.set('q', trimmed);
+  photonUrl.searchParams.set('lang', 'en');
+  photonUrl.searchParams.set('limit', String(limit));
+  // Bias India roughly if no fine-tuned local center
+  if (Number.isFinite(Number(nearLat)) && Number.isFinite(Number(nearLng))) {
+    photonUrl.searchParams.set('lat', String(nearLat));
+    photonUrl.searchParams.set('lon', String(nearLng));
+  }
 
-  return results
-    .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
-    .map((item) => {
-      const parsed = formatNominatimParts(item, Number(item.lat), Number(item.lon));
-      const parts = String(item.display_name || '')
-        .split(',')
-        .map((s) => s.trim());
-      return {
-        id: String(item.place_id || `${item.lat}-${item.lon}`),
-        title: parsed.shortLabel || parts[0] || item.display_name,
-        subtitle: parts.slice(1, 4).join(', ') || item.display_name,
-        displayName: item.display_name || '',
-        latitude: Number(item.lat),
-        longitude: Number(item.lon),
-        parsed,
-      };
-    });
+  const [nomSettled, photonSettled] = await Promise.allSettled([
+    fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      signal,
+      headers: { Accept: 'application/json', 'Accept-Language': 'en' },
+    }).then((r) => (r.ok ? r.json() : [])),
+    fetch(photonUrl.toString(), {
+      signal,
+      headers: { Accept: 'application/json' },
+    }).then((r) => (r.ok ? r.json() : { features: [] })),
+  ]);
+
+  if (signal?.aborted) return [];
+
+  const mappedNom =
+    nomSettled.status === 'fulfilled' && Array.isArray(nomSettled.value)
+      ? nomSettled.value
+          .filter((item) => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)))
+          .map((item) => {
+            const parsed = formatNominatimParts(item, Number(item.lat), Number(item.lon));
+            const parts = String(item.display_name || '')
+              .split(',')
+              .map((s) => s.trim());
+            return {
+              id: `nom-${item.place_id || `${item.lat}-${item.lon}`}`,
+              title: parsed.shortLabel || parts[0] || item.display_name,
+              subtitle: parts.slice(1, 4).join(', ') || item.display_name,
+              displayName: item.display_name || '',
+              latitude: Number(item.lat),
+              longitude: Number(item.lon),
+              parsed,
+            };
+          })
+      : [];
+
+  const mappedPhoton =
+    photonSettled.status === 'fulfilled' && Array.isArray(photonSettled.value?.features)
+      ? photonSettled.value.features
+          .filter((f) => {
+            const props = f?.properties || {};
+            return (
+              Array.isArray(f?.geometry?.coordinates) &&
+              f.geometry.coordinates.length >= 2 &&
+              (!props.countrycode || String(props.countrycode).toUpperCase() === 'IN')
+            );
+          })
+          .map((f, idx) => {
+            const props = f.properties || {};
+            const [lng, lat] = f.geometry.coordinates.map(Number);
+            const doorNo = String(props.housenumber || '').trim();
+            const street = pickPreferEnglish(props.street);
+            const area = pickPreferEnglish(props.district, props.locality, props.suburb);
+            const city = pickPreferEnglish(props.city, props.county, props.name);
+            const state = pickPreferEnglish(props.state);
+            const postalCode = String(props.postcode || '').trim();
+            const title =
+              [pickPreferEnglish(props.name), street, city].filter(Boolean).slice(0, 2).join(', ') ||
+              city ||
+              'Pinned Location';
+            const subtitle = [area, city, state, postalCode].filter(Boolean).join(', ');
+            return {
+              id: `ph-${props.osm_id || idx}-${lat.toFixed(4)}-${lng.toFixed(4)}`,
+              title,
+              subtitle,
+              displayName: [title, subtitle].filter(Boolean).join(', '),
+              latitude: lat,
+              longitude: lng,
+              parsed: {
+                doorNo,
+                street,
+                area,
+                landmark: props.osm_key !== 'highway' ? pickPreferEnglish(props.name) : '',
+                addressLine1: [doorNo, street || pickPreferEnglish(props.name) || area]
+                  .filter(Boolean)
+                  .join(', '),
+                addressLine2: area || '',
+                city,
+                state,
+                postalCode,
+                country: pickPreferEnglish(props.country) || 'India',
+                latitude: lat,
+                longitude: lng,
+                shortLabel: title,
+                displayName: [title, subtitle].filter(Boolean).join(', '),
+              },
+            };
+          })
+      : [];
+
+  const combined = [...mappedNom, ...mappedPhoton];
+  const deduped = [];
+  for (const item of combined) {
+    const duplicate = deduped.some(
+      (existing) => haversineMeters(existing.latitude, existing.longitude, item.latitude, item.longitude) < 80
+    );
+    if (!duplicate) deduped.push(item);
+    if (deduped.length >= limit) break;
+  }
+  return deduped;
 }
 
 /**

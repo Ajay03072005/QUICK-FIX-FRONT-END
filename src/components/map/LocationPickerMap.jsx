@@ -1,15 +1,20 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
-import { LocateFixed, Search, Loader2, Navigation2, X } from 'lucide-react';
+import { LocateFixed, Search, Loader2, Navigation2, X, AlertTriangle } from 'lucide-react';
+import { useCity } from '../../context/CityContext';
 import {
   classifyGpsAccuracy,
+  distanceKmBetween,
   formatAccuracyBadge,
   getCurrentCoordinates,
+  getLastConfirmedLocation,
   reverseGeocodeCoordinates,
+  saveLastConfirmedLocation,
   searchPlaceSuggestions,
 } from '../../utils/addressGeocoding';
 
-const DEFAULT_COORDS = { lat: 11.0168, lng: 76.9558 };
+const FALLBACK_COORDS = { lat: 11.0168, lng: 76.9558 };
+const SHARP_GPS_ACCURACY_M = 150;
 
 export default function LocationPickerMap({
   initialLatitude = null,
@@ -18,6 +23,7 @@ export default function LocationPickerMap({
   onSelectLocation,
   height = '240px',
 }) {
+  const { cityMeta } = useCity();
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const accuracyCircleRef = useRef(null);
@@ -30,17 +36,34 @@ export default function LocationPickerMap({
   const hasInitial =
     Number.isFinite(Number(initialLatitude)) && Number.isFinite(Number(initialLongitude));
 
+  const getPreferredStartingCoords = () => {
+    if (hasInitial) {
+      return { lat: Number(initialLatitude), lng: Number(initialLongitude), source: 'saved' };
+    }
+    const lastPin = getLastConfirmedLocation();
+    if (lastPin) {
+      return { lat: lastPin.latitude, lng: lastPin.longitude, source: 'saved' };
+    }
+    if (Number.isFinite(Number(cityMeta?.lat)) && Number.isFinite(Number(cityMeta?.lng))) {
+      return { lat: Number(cityMeta.lat), lng: Number(cityMeta.lng), source: 'default' };
+    }
+    return { ...FALLBACK_COORDS, source: 'default' };
+  };
+
+  const initialSeed = getPreferredStartingCoords();
+
   const [dragging, setDragging] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const [resolvingPin, setResolvingPin] = useState(false);
   const [accuracy, setAccuracy] = useState(null);
-  const [pinSource, setPinSource] = useState(hasInitial ? 'saved' : 'default');
+  const [pinSource, setPinSource] = useState(initialSeed.source);
   const [pinSummary, setPinSummary] = useState('Move map or search to set your exact pin');
-  const [pinnedCoords, setPinnedCoords] = useState(() =>
-    hasInitial
-      ? { lat: Number(initialLatitude), lng: Number(initialLongitude) }
-      : DEFAULT_COORDS
-  );
+  const [gpsWarning, setGpsWarning] = useState('');
+  const [rejectedCoarseFix, setRejectedCoarseFix] = useState(null);
+  const [pinnedCoords, setPinnedCoords] = useState({
+    lat: initialSeed.lat,
+    lng: initialSeed.lng,
+  });
 
   // Place search autocomplete state
   const [searchQuery, setSearchQuery] = useState('');
@@ -88,6 +111,15 @@ export default function LocationPickerMap({
       const parsed = await reverseGeocodeCoordinates(lat, lng, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setPinSummary(parsed.shortLabel || parsed.displayName || 'Pinned Location');
+      if (sourceTag === 'map-pin' || sourceTag === 'search' || (accMeters != null && accMeters <= SHARP_GPS_ACCURACY_M)) {
+        saveLastConfirmedLocation({
+          latitude: Number(lat.toFixed(6)),
+          longitude: Number(lng.toFixed(6)),
+          shortLabel: parsed.shortLabel,
+          city: parsed.city,
+          state: parsed.state,
+        });
+      }
       if (typeof onSelectRef.current === 'function') {
         onSelectRef.current({
           ...parsed,
@@ -117,37 +149,11 @@ export default function LocationPickerMap({
     }
   }, []);
 
-  const detectAccurateGps = useCallback(async () => {
-    if (!navigator.geolocation) {
-      setPinSummary('Browser GPS unavailable — search or drag map to pin');
-      return;
-    }
-    setDetectingGps(true);
-    setPinSummary('Acquiring sharp GPS lock...');
-    try {
-      const coords = await getCurrentCoordinates({
-        targetAccuracy: 35,
-        goodAccuracy: 85,
-        maxWaitMs: 6500,
-        onCandidate: (fix) => {
-          const map = mapRef.current;
-          if (!map) return;
-          setAccuracy(fix.accuracy);
-          setPinSource('gps');
-          setPinnedCoords({ lat: fix.latitude, lng: fix.longitude });
-          const targetZoom =
-            fix.accuracy != null && fix.accuracy <= 60
-              ? 18
-              : fix.accuracy != null && fix.accuracy <= 250
-              ? 17
-              : 15;
-          suppressNextMoveRef.current = true;
-          map.setView([fix.latitude, fix.longitude], targetZoom, { animate: true });
-          drawAccuracyCircle(fix.latitude, fix.longitude, fix.accuracy);
-        },
-      });
-
+  const applyGpsFixToMap = useCallback(
+    async (coords) => {
       const map = mapRef.current;
+      setGpsWarning('');
+      setRejectedCoarseFix(null);
       setAccuracy(coords.accuracy);
       setPinSource('gps');
       setPinnedCoords({ lat: coords.latitude, lng: coords.longitude });
@@ -163,23 +169,87 @@ export default function LocationPickerMap({
         drawAccuracyCircle(coords.latitude, coords.longitude, coords.accuracy);
       }
       await reverseLookupAt(coords.latitude, coords.longitude, 'gps', coords.accuracy);
-    } catch {
-      setPinSummary('GPS permission blocked — search area or drag map pin');
-    } finally {
-      setDetectingGps(false);
-    }
-  }, [drawAccuracyCircle, reverseLookupAt]);
+    },
+    [drawAccuracyCircle, reverseLookupAt]
+  );
+
+  const detectAccurateGps = useCallback(
+    async ({ silentAuto = false } = {}) => {
+      if (!navigator.geolocation) {
+        if (!silentAuto) setPinSummary('Browser GPS unavailable — search or drag map to pin');
+        return;
+      }
+      setDetectingGps(true);
+      setGpsWarning('');
+      setRejectedCoarseFix(null);
+      if (!silentAuto) {
+        setPinSummary('Acquiring sharp GPS lock...');
+      }
+
+      try {
+        const coords = await getCurrentCoordinates({
+          targetAccuracy: 35,
+          goodAccuracy: 85,
+          maxWaitMs: 6500,
+          onCandidate: (fix) => {
+            // Do not jump the map on coarse IP/network signals (>150m) until verified
+            if (fix.accuracy != null && fix.accuracy > SHARP_GPS_ACCURACY_M) return;
+            const map = mapRef.current;
+            if (!map) return;
+            setAccuracy(fix.accuracy);
+            setPinSource('gps');
+            setPinnedCoords({ lat: fix.latitude, lng: fix.longitude });
+            const targetZoom = fix.accuracy != null && fix.accuracy <= 60 ? 18 : 17;
+            suppressNextMoveRef.current = true;
+            map.setView([fix.latitude, fix.longitude], targetZoom, { animate: true });
+            drawAccuracyCircle(fix.latitude, fix.longitude, fix.accuracy);
+          },
+        });
+
+        const isCoarse = coords.accuracy != null && coords.accuracy > SHARP_GPS_ACCURACY_M;
+        const lastConfirmed = getLastConfirmedLocation();
+        const farFromSaved =
+          lastConfirmed &&
+          distanceKmBetween(
+            lastConfirmed.latitude,
+            lastConfirmed.longitude,
+            coords.latitude,
+            coords.longitude
+          ) > 25;
+
+        // Protect against laptop/ISP IP geolocation bouncing 200-300km away (e.g. Tuticorin -> Karumathampatti ±500m)
+        if ((silentAuto && isCoarse) || (isCoarse && farFromSaved)) {
+          setRejectedCoarseFix(coords);
+          setGpsWarning(
+            `Browser returned an approximate network/IP location (${formatAccuracyBadge(
+              coords.accuracy
+            )}) instead of real device GPS. Search your street or city above to pin your exact spot.`
+          );
+          if (!silentAuto && !lastConfirmed) {
+            setPinSummary('Search your area or drag map pin below');
+          }
+          return;
+        }
+
+        await applyGpsFixToMap(coords);
+      } catch {
+        if (!silentAuto) {
+          setPinSummary('GPS permission blocked — search area or drag map pin');
+        }
+      } finally {
+        setDetectingGps(false);
+      }
+    },
+    [applyGpsFixToMap, drawAccuracyCircle]
+  );
 
   // Initialize Leaflet map once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return undefined;
 
-    const startLat = hasInitial ? Number(initialLatitude) : DEFAULT_COORDS.lat;
-    const startLng = hasInitial ? Number(initialLongitude) : DEFAULT_COORDS.lng;
-
     const map = L.map(mapContainerRef.current, {
-      center: [startLat, startLng],
-      zoom: hasInitial ? 18 : 15,
+      center: [initialSeed.lat, initialSeed.lng],
+      zoom: initialSeed.source === 'saved' ? 18 : 13,
       zoomControl: false,
       attributionControl: true,
     });
@@ -265,29 +335,30 @@ export default function LocationPickerMap({
     }
   }, [hasInitial, initialLatitude, initialLongitude]);
 
-  // Auto-detect GPS when opened fresh with no coordinates
+  // Auto-detect GPS only when opened fresh with no coordinates (and ignore coarse ISP jumps)
   useEffect(() => {
     if (autoDetectOnMount && !hasInitial && !mountedAutoRef.current) {
       mountedAutoRef.current = true;
-      detectAccurateGps();
+      detectAccurateGps({ silentAuto: true });
     }
   }, [autoDetectOnMount, hasInitial, detectAccurateGps]);
 
   // Debounced place search autocomplete
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 3) {
+    if (trimmed.length < 2) {
       setSuggestions([]);
       setSearching(false);
       return undefined;
     }
     const controller = new AbortController();
     setSearching(true);
+    const shouldBiasToPin = pinSource === 'saved' || pinSource === 'map-pin' || pinSource === 'search';
     const timer = window.setTimeout(() => {
       searchPlaceSuggestions(trimmed, {
-        nearLat: pinnedCoords.lat,
-        nearLng: pinnedCoords.lng,
-        limit: 5,
+        nearLat: shouldBiasToPin ? pinnedCoords.lat : null,
+        nearLng: shouldBiasToPin ? pinnedCoords.lng : null,
+        limit: 6,
         signal: controller.signal,
       })
         .then((items) => {
@@ -302,23 +373,32 @@ export default function LocationPickerMap({
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false);
         });
-    }, 320);
+    }, 280);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [searchQuery]);
+  }, [searchQuery, pinSource, pinnedCoords.lat, pinnedCoords.lng]);
 
   const pickSuggestion = (item) => {
     const map = mapRef.current;
     setShowSuggestions(false);
+    setGpsWarning('');
+    setRejectedCoarseFix(null);
     setSearchQuery(item.title || item.displayName);
     setPinSource('search');
     setAccuracy(null);
     clearAccuracyCircle();
     setPinnedCoords({ lat: item.latitude, lng: item.longitude });
     setPinSummary(item.title || item.displayName);
+    saveLastConfirmedLocation({
+      latitude: Number(item.latitude.toFixed(6)),
+      longitude: Number(item.longitude.toFixed(6)),
+      shortLabel: item.title || item.displayName,
+      city: item.parsed?.city || '',
+      state: item.parsed?.state || '',
+    });
 
     if (map) {
       suppressNextMoveRef.current = true;
@@ -429,7 +509,7 @@ export default function LocationPickerMap({
         {/* Floating Use Accurate GPS Button */}
         <button
           type="button"
-          onClick={detectAccurateGps}
+          onClick={() => detectAccurateGps({ silentAuto: false })}
           disabled={detectingGps}
           className="absolute bottom-3 left-3 z-[400] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 shadow-lg text-xs font-bold text-[#14213D] transition active:scale-[0.98] disabled:opacity-70"
         >
@@ -441,6 +521,24 @@ export default function LocationPickerMap({
           {detectingGps ? 'Refining GPS...' : 'Use Current GPS'}
         </button>
       </div>
+
+      {gpsWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-[#92400E]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
+            {gpsWarning}
+          </span>
+          {rejectedCoarseFix && (
+            <button
+              type="button"
+              onClick={() => applyGpsFixToMap(rejectedCoarseFix)}
+              className="font-bold underline text-[#B45309] shrink-0"
+            >
+              Jump anyway
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Pin Feedback + GPS Accuracy Quality Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200/80 text-[11px]">

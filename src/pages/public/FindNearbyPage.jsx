@@ -24,8 +24,10 @@ import { serviceApi } from '../../api/serviceApi';
 import { useBooking } from '../../context/BookingContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
+  distanceKmBetween,
   formatAccuracyBadge,
   getCurrentCoordinates,
+  getLastConfirmedLocation,
   reverseGeocodeCoordinates,
 } from '../../utils/addressGeocoding';
 
@@ -114,11 +116,13 @@ export default function FindNearbyPage() {
 
     setLoading(true);
     setLocationError('');
+    const savedPin = getLastConfirmedLocation();
     getCurrentCoordinates({
       targetAccuracy: 35,
       goodAccuracy: 85,
       maxWaitMs: 6500,
       onCandidate: (candidate) => {
+        if (candidate.accuracy != null && candidate.accuracy > 150) return;
         setLocationSource('device GPS');
         setLocationAccuracy(candidate.accuracy);
         setLocationCenter({
@@ -130,6 +134,21 @@ export default function FindNearbyPage() {
       },
     })
       .then((coords) => {
+        const isCoarse = coords.accuracy != null && coords.accuracy > 180;
+        if (savedPin && isCoarse && distanceKmBetween(savedPin.latitude, savedPin.longitude, coords.latitude, coords.longitude) > 25) {
+          setLocationSource('saved pin');
+          setLocationAccuracy(null);
+          setLocationCenter({
+            lat: savedPin.latitude,
+            lng: savedPin.longitude,
+            name: savedPin.shortLabel || 'pinned location',
+            resolved: true,
+          });
+          setLocationError(
+            `Browser returned a coarse ISP signal (${formatAccuracyBadge(coords.accuracy)}). Kept your last confirmed area (${savedPin.shortLabel || 'pinned location'}).`
+          );
+          return;
+        }
         setLocationSource('device GPS');
         setLocationAccuracy(coords.accuracy);
         setLocationCenter({
@@ -140,7 +159,7 @@ export default function FindNearbyPage() {
         });
         if (coords.accuracy != null && coords.accuracy > 250) {
           setLocationError(
-            `Approximate location detected (${formatAccuracyBadge(coords.accuracy)}). Click "Pin / Change Area" to drag the pin onto your exact spot.`
+            `Approximate network location detected (${formatAccuracyBadge(coords.accuracy)}). Click "Pin / Change Area" to search or drag the pin onto your exact street.`
           );
         }
         reverseGeocodeCoordinates(coords.latitude, coords.longitude)
@@ -148,6 +167,16 @@ export default function FindNearbyPage() {
           .catch(() => setLocationAddress(''));
       })
       .catch(() => {
+        if (savedPin) {
+          setLocationSource('saved pin');
+          setLocationCenter({
+            lat: savedPin.latitude,
+            lng: savedPin.longitude,
+            name: savedPin.shortLabel || 'pinned location',
+            resolved: true,
+          });
+          return;
+        }
         setLoading(false);
         setLocationCenter({ lat: null, lng: null, name: 'location unavailable', resolved: false });
         setLocationError('Location permission declined or unavailable. Search or pin your area below.');
